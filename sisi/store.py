@@ -96,20 +96,30 @@ def append(path, line, once=False):
             (not once or len(raw) <= 64000 and b"\0" not in raw and line[:-1] not in raw.splitlines()) and f.write(line)
 
 
+GIT_ERROR = ""  # why the last git call that failed did: the first line of its stderr, or the error
+
+
 def git(args, cwd, timeout=15):
     # A repository named by the caller's environment (a git hook sets GIT_DIR) must not decide which project this folder is.
+    # No optional locks: a plain `git status` holds index.lock while it runs, and a commit started then fails on it.
+    global GIT_ERROR
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")}
+    env["GIT_OPTIONAL_LOCKS"] = "0"
     try:
         r = subprocess.run(["git"] + args, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
-        return r.returncode, r.stdout
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError) as e:
+        GIT_ERROR = str(e)
         return 1, ""
+    GIT_ERROR = (r.stderr.strip().partition("\n")[0] or "git exited with %d" % r.returncode) if r.returncode else ""
+    return r.returncode, r.stdout
 
 
-def commit(message, *paths):
-    """One commit in the person's store holding only these paths, so the change can be undone on its own."""
+def commit(message, *paths, put=None):
+    """One commit in the person's store holding only these paths, so the change can be undone on its own.
+    `put` ({path: text}) is written first, under the same lock: `git add` in another process never reads a file as it is replaced."""
     with lock("store"):
         os.path.isdir(os.path.join(DATA, ".git")) or git(["init", "-q"], DATA)
+        [write(p, text) for p, text in (put or {}).items()]
         rel = [os.path.relpath(p, DATA) for p in paths]
         return (git(["add", "-A", "--"] + rel, DATA)[0] == 0 and
                 (git(["status", "--porcelain", "--"] + rel, DATA) == (0, "") or

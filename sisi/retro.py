@@ -142,7 +142,7 @@ def record(s, cwd, opt, sid=None):
     log = store.data("retro.jsonl")
     store.append(log, json.dumps(entry, sort_keys=True))
     if not store.commit("retro recorded", log):
-        print("sisi: retro saved, but store git commit failed.")
+        print("sisi: retro saved, but store git commit failed (%s)." % store.GIT_ERROR)
     s["snapshot"], s["changed"], s["retro_at"] = store.snapshot(cwd), False, now
     for key in ("prompts_since", "direct_since", "delegations_since", "reasons_since", "workers_since", "done", "paused",
                 "fails_since", "picked", "starts", "pending", "meta", "reminded", "retro_demanded", "began"):
