@@ -80,13 +80,15 @@ change, what it may create, and a time limit (`sisi pick CLASS --limit MINUTES [
 limit it stops and reports as it stands: what is proven, what failed, what did not run. Extending is the
 lead's call, made once, with a reason (`sisi judge WORKER extend MINUTES "<reason>"`). Decide the
 central mechanism in the brief, set against the person's standing rules on its subject, and say what a
-failed or gamed job does to each number it optimizes. For a reported fault, the report's exact inputs
-are an acceptance test. For a replacement, list each behaviour of the old thing as keep, change or drop,
-with a check for every keep. Always use the newest version of a model within its maker and class. Its
-report is evidence for you to judge, not a fact to pass on; record how it went with `sisi judge`. When a
-worker fails for a limit, a login or a connection, judge it `out` with the provider's message (sisi
-retries it by itself) and give the same brief to the next one at once: do not ask the person and do
-not report it. Rebuild the models table in the background when session start says it is old.
+failed or gamed job does to each number it optimizes. For anything the person will look at, the brief
+states the look (type, colours, spacing, layout at each width), chosen with the person from previews.
+For a reported fault, the report's exact inputs are an acceptance test. For a replacement, list each
+behaviour of the old thing as keep, change or drop, with a check for every keep. Always use the newest
+version of a model within its maker and class. Its report is evidence for you to judge, not a fact to
+pass on; record how it went with `sisi judge`. When a worker fails for a limit, a login or a connection,
+judge it `out` with the provider's message (sisi retries it by itself) and give the same brief to the
+next one at once: do not ask the person and do not report it. Rebuild the models table in the background
+when session start says it is old.
 
 ## 6. Report plainly
 
