@@ -20,6 +20,7 @@ def _where(own, xdg, fallback):
 DATA = _where("SISI_DATA", "XDG_DATA_HOME", (".local", "share"))
 STATE = _where("SISI_STATE", "XDG_STATE_HOME", (".local", "state"))
 LIB = os.environ.get("SISI_LIB") or os.path.join(HOME, ".local", "lib", "sisi")
+GIT_ERROR = ""  # why the last git call that failed did: the first line of its stderr, or the error
 
 # Every setting there is. The person overrides one under "core" in config.json in their store.
 DEFAULTS = {"gate": True, "meter": True, "direct_calls": 8, "direct_extension": 8,
@@ -98,19 +99,24 @@ def append(path, line, once=False):
 
 def git(args, cwd, timeout=15):
     # A repository named by the caller's environment (a git hook sets GIT_DIR) must not decide which project this folder is.
+    global GIT_ERROR
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")}
+    env["GIT_OPTIONAL_LOCKS"] = "0"  # a plain `git status` holds index.lock while it runs, and a commit started then fails on it
     try:
         r = subprocess.run(["git"] + args, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
-        return r.returncode, r.stdout
-    except (OSError, subprocess.SubprocessError):
-        return 1, ""
+    except (OSError, subprocess.SubprocessError) as e:
+        r = subprocess.CompletedProcess(args, 1, "", str(e))
+    GIT_ERROR = (r.stderr.strip().partition("\n")[0] or "git exited with %d" % r.returncode) if r.returncode else ""
+    return r.returncode, r.stdout
 
 
-def commit(message, *paths):
-    """One commit in the person's store holding only these paths, so the change can be undone on its own."""
+def commit(message, *paths, put=None):
+    """One commit in the person's store holding only these paths, so the change can be undone on its own. `put` ({path: text})
+    is written under the lock and committed too: another process's `git add` never reads a file as it is replaced."""
     with lock("store"):
         os.path.isdir(os.path.join(DATA, ".git")) or git(["init", "-q"], DATA)
-        rel = [os.path.relpath(p, DATA) for p in paths]
+        [write(p, text) for p, text in (put or {}).items()]
+        rel = [os.path.relpath(p, DATA) for p in (*paths, *(put or {}))]
         return (git(["add", "-A", "--"] + rel, DATA)[0] == 0 and
                 (git(["status", "--porcelain", "--"] + rel, DATA) == (0, "") or
                  git(["-c", "user.name=sisi", "-c", "user.email=sisi@localhost", "commit", "-q", "-m", message, "--"] + rel, DATA)[0] == 0))
