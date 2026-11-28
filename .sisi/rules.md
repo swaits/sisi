@@ -19,3 +19,4 @@
 - In this repo, count loaded text as canon plus every header rules.py prints into a session, and check the budget against the diff before each merge, not only at the end [retro 2026-11-25]
 - In this repo, any trial of sisi against a throwaway store also sets HOME to a temp folder (as the tests do), since a rules write re-points every agent tool's rulebook at the store in use; the brief says so and ends by showing ~/.claude/CLAUDE.md unchanged [retro 2026-11-26]
 - When a worker's report says availability is 'not confirmed', probe it with a one-line dispatch before accepting the table [retro 2026-11-27]
+- In this repo a test that calls sisi functions in-process goes through the in_process helper (temp home as well as temp store), every test class carries the guard that fails when the person's own rules file changes, and the lead compares ~/.claude/CLAUDE.md before and after any worker run that adds tests [retro 2026-11-28]
