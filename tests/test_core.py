@@ -51,8 +51,8 @@ class Core(unittest.TestCase):
         before = tree()
         self.addCleanup(lambda: self.assertEqual(tree(), before, "a test wrote into the product tree"))
         book = os.path.join(REAL_HOME, ".claude", "CLAUDE.md")
-        mine = open(book).read() if os.path.exists(book) else None
-        self.addCleanup(lambda: self.assertEqual(open(book).read() if os.path.exists(book) else None, mine, "a test wrote the person's own rules file"))
+        mine = self.read(book) if os.path.exists(book) else None
+        self.addCleanup(lambda: self.assertEqual(self.read(book) if os.path.exists(book) else None, mine, "a test wrote the person's own rules file"))
         self.tmp = tempfile.mkdtemp(prefix="sisi-test-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.data = os.path.join(self.tmp, "data")
