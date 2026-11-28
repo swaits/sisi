@@ -1968,6 +1968,8 @@ cli.main(["tick"])
         self.assertFalse(f(self.PAGE + "Type: Inter at 14/16/20. Spacing: 8px padding, 12px gaps. Grid: two columns above 900px."))  # three of four groups
         self.assertTrue(f(self.PAGE + "Type: Inter at 14/16/20. Grid: two columns above 900px."))  # two groups are not a look
         self.assertFalse(f(self.SERVER))                                                           # "page" and "browser" alone are not screen work
+        self.assertFalse(f("Write a build guide: how the suite builds, what it prints and how long a window it needs"))  # terms are whole words
+        self.assertTrue(f("Add PDF output for invoices: a customer prints it on A4, with a payment footer on every page."))  # paper a person reads
         self.assertFalse(f("Review the settings page: at phone width the toolbar overlaps the sidebar and the headline wraps. "
                            "Report findings only."))                                               # looks, never makes
         for bad in ("", None, 12, {"prompt": self.PAGE}, [self.PAGE]):
