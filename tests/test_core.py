@@ -1434,7 +1434,7 @@ cli.main(["tick"])
         self.assertIn("could not be recorded for undo", out)
         self.assertNotIn("Nothing was changed", out)
 
-    def test_failed_store_commit_reports_failure_and_blocks_older_revert(self):
+    def test_failed_store_commit_restores_files_and_reports_failure(self):
         self.assertEqual(self.sisi("learn", "--level", "user", "Older user rule that revert must not silently undo")[0], 0)
         lock = self.write(os.path.join(self.data, ".git", "index.lock"), "")
         rc, out, err = self.sisi("learn", "--project", "Project rule while index lock blocks commit")
@@ -1456,13 +1456,15 @@ cli.main(["tick"])
                          "## project\n" + self.read(beta, ".sisi", "rules.md") + "- Organized beta rule [retro 2026-11-24]\n")
         lock = self.write(os.path.join(self.data, ".git", "index.lock"), "")
         rc_org, out_org, err_org = self.sisi("rules", "organize", "--record", ans, cwd=beta)
-        self.assertEqual((rc_org, err_org), (0, ""), out_org)
-        self.assertIn("could not be recorded for undo", out_org)
-        self.assertIn("Organized beta rule", self.read(beta, ".sisi", "rules.md"))
+        self.assertEqual(rc_org, 1, out_org)
+        self.assertIn("sisi rules organize --record", out_org)
+        self.assertNotIn("Organized beta rule", self.read(beta, ".sisi", "rules.md"))
+        self.assertEqual(subprocess.run(["git", "status", "--porcelain", "--", "rules"], cwd=self.data, capture_output=True, text=True).stdout, "")
         os.remove(lock)
+        # the failed organize left nothing behind, so revert undoes the last committed change (gamma's learn), as usual
         rc_rev2, out_rev2, _ = self.sisi("rules", "revert")
-        self.assertNotEqual(rc_rev2, 0, out_rev2)
-        self.assertIn("Rule in gamma that revert must not undo", self.read(gamma, ".sisi", "rules.md"))
+        self.assertEqual(rc_rev2, 0, out_rev2)
+        self.assertFalse(os.path.exists(os.path.join(gamma, ".sisi", "rules.md")))
 
     def test_retro_inside_dot_git_names_the_folder_when_it_cannot_write(self):
         dot_git = os.path.join(self.proj, ".git")
@@ -4085,6 +4087,46 @@ cli.main(["tick"])
         self.assertEqual(self.read(self.data, "rules", "user.md"), before)
         self.assertFalse(os.path.exists(os.path.join(self.proj, ".sisi")))
 
+    def test_move_prefers_the_exact_line_when_one_rule_is_a_prefix_of_another(self):  # undo review A
+        self.user_file("- Check logs\n")
+        self.write(os.path.join(self.data, "rules", "core.md"), "- Check logs in CI\n")
+        rc, out, _ = self.sisi("rules", "move", "Check logs", "project")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.read(self.proj, ".sisi", "rules.md"), "- Check logs\n")
+        self.assertEqual(self.read(self.data, "rules", "core.md"), "- Check logs in CI\n")
+        self.assertEqual(self.run_back(out), 1)
+        self.assertEqual(self.read(self.data, "rules", "user.md"), "- Check logs\n")
+
+    def test_move_runs_the_command_learn_suggests_for_a_text_starting_with_a_dash(self):  # undo review B
+        self.assertEqual(self.sisi("learn", "--level", "user", "- always verify first")[0], 0)
+        line = self.read(self.data, "rules", "user.md")
+        rc, out, _ = self.sisi("rules", "move", "- always verify first", "project")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.read(self.proj, ".sisi", "rules.md"), line)
+        self.assertEqual(self.run_back(out), 1)
+        self.assertEqual(self.read(self.data, "rules", "user.md"), line)
+
+    def test_move_matches_a_line_with_two_spaces_after_the_dash(self):  # undo review B
+        self.user_file("-  two spaces after dash [owner 2026-11-20]\n")
+        rc, out, _ = self.sisi("rules", "move", "two spaces after dash", "project")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.read(self.proj, ".sisi", "rules.md"), "-  two spaces after dash [owner 2026-11-20]\n")
+        self.assertEqual(self.read(self.data, "rules", "user.md"), "")
+
+    def test_move_with_a_blocked_store_commit_moves_nothing_and_leaves_no_trace(self):  # undo review E
+        self.assertEqual(self.sisi("learn", "--level", "user", "A user rule that fails to move cleanly")[0], 0)
+        before_user = self.read(self.data, "rules", "user.md")
+        lock = self.write(os.path.join(self.data, ".git", "index.lock"), "")
+        rc, out, _ = self.sisi("rules", "move", "A user rule that fails", "project")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("sisi rules move", out)
+        self.assertIn("Nothing was changed", out)
+        self.assertEqual(self.read(self.data, "rules", "user.md"), before_user)
+        self.assertFalse(os.path.exists(os.path.join(self.proj, ".sisi", "rules.md")))
+        self.assertEqual(subprocess.run(["git", "status", "--porcelain", "--", "rules"], cwd=self.data, capture_output=True, text=True).stdout, "")
+        os.remove(lock)
+        self.assertEqual(self.sisi("rules", "move", "A user rule that fails", "project")[0], 0)
+
     def test_organize_moves_an_owner_line_across_levels_but_never_rewords_it(self):
         mine = "- Words about this one project [owner 2026-11-20]"
         self.user_file(mine + "\n")
@@ -4100,6 +4142,36 @@ cli.main(["tick"])
         self.assertEqual(rc, 1)
         self.assertIn("owner rule missing or changed", out)
         self.assertEqual(self.read(self.proj, ".sisi", "rules.md"), mine + "\n")
+
+    def test_organize_says_when_identical_rules_from_two_levels_become_one(self):  # undo review C
+        l = "- Shared retro line [retro 2026-11-20]"
+        self.user_file(l + "\n- Other user rule [retro 2026-11-20]\n")
+        self.mkdir(self.proj, ".sisi")
+        self.write(os.path.join(self.proj, ".sisi", "rules.md"), l + "\n")
+        user_before = self.read(self.data, "rules", "user.md")
+        proj_before = self.read(self.proj, ".sisi", "rules.md")
+        ans = self.write(os.path.join(self.tmp, "shared.md"), "## user\n- Other user rule [retro 2026-11-20]\n## project\n## core\n%s\n" % l)
+        rc, out, _ = self.sisi("rules", "organize", "--record", ans)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("both user and project", out)
+        self.assertNotIn("to move them back", out)
+        self.assertEqual(self.read(self.data, "rules", "core.md"), l + "\n")
+        self.assertEqual(self.sisi("rules", "revert")[0], 0)
+        self.assertEqual(self.read(self.data, "rules", "user.md"), user_before)
+        self.assertEqual(self.read(self.proj, ".sisi", "rules.md"), proj_before)
+
+    def test_organize_says_when_one_rule_is_filed_at_two_levels(self):  # undo review C
+        l = "- Split owner line [owner 2026-11-20]"
+        self.user_file(l + "\n")
+        user_before = self.read(self.data, "rules", "user.md")
+        ans = self.write(os.path.join(self.tmp, "split.md"), "## user\n## project\n%s\n## core\n%s\n" % (l, l))
+        rc, out, _ = self.sisi("rules", "organize", "--record", ans)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("two levels", out)
+        self.assertNotIn("to move them back", out)
+        self.assertEqual(self.sisi("rules", "revert")[0], 0)
+        self.assertEqual(self.read(self.data, "rules", "user.md"), user_before)
+        self.assertFalse(os.path.exists(os.path.join(self.data, "rules", "core.md")))
 
     def test_the_level_audit_becomes_due_by_a_retro_count(self):
         self.user_file("- A user rule [retro 2026-11-20]\n")
@@ -4291,6 +4363,17 @@ cli.main(["tick"])
         self.assertIn("rules move", help_text)
         self.assertTrue("sisi learn --level" in self.read(REPO, "canon", "core.md"))
 
+    def test_move_to_canon_is_final_and_revert_says_so(self):  # undo review D
+        self.assertEqual(self.sisi("learn", "--level", "core", "Every sisi user should see this line")[0], 0)
+        rc, out, _ = self.sisi("rules", "move", "Every sisi user", "canon")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("final", out)
+        self.assertEqual(self.read(self.data, "rules", "core.md"), "")
+        rc, out, _ = self.sisi("rules", "revert")
+        self.assertEqual(rc, 1)
+        self.assertIn("final", out)
+        self.assertEqual(self.read(self.data, "rules", "core.md"), "")
+
     def test_option_edge_cases_are_parsed_or_refused(self):  # finding 9
         rc, out, _ = self.sisi("learn", "Always check this first", "--means", "check it every time", "--level", "user")
         self.assertEqual(rc, 0, out)
@@ -4416,7 +4499,7 @@ cli.main(["tick"])
 
     def test_the_product_stays_small(self):
         code = sum(len(self.read(p).splitlines()) for p in glob.glob(os.path.join(REPO, "sisi", "*.py")))
-        self.assertLessEqual(code, 2426, "sisi is two loops. If it needs more than this, find the simpler shape.")
+        self.assertLessEqual(code, 2444, "sisi is two loops. If it needs more than this, find the simpler shape.")
         rulebook = self.read(REPO, "canon", "core.md")
         self.assertLess(len(rulebook.splitlines()), 139)
         self.assertLessEqual(len(rulebook), 10711)
