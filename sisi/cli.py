@@ -12,7 +12,7 @@ Before and after the work
 
 The learning loop
   sisi retro                       what happened in this piece of work, to set against the objective
-  sisi retro --gap G --cause C --improve I --term T --problem N|"..." [--scope user]
+  sisi retro --gap G --cause C --improve I --term T --problem N|"..." --level core|user|project
                                    record the gap and problem; the improvement is a rule at once
   sisi retro --no-gap TEXT --term T --better B | --later TEXT
                                    nothing fell short; or the work is not finished yet
