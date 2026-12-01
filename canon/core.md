@@ -116,7 +116,7 @@ the objective by term: where did work fall short, why, and what instruction prev
 once, at the --level you name: core (every sisi user; queued), user (how this person works across projects), or project (`.sisi/rules.md` at root, in git its main checkout's). Name the root cause, not general
 advice. Prefer a rule that makes next work do more by itself over a caution; a caution says what stays allowed
 without asking. Work can always be done better: when nothing fell short, name the one thing that would have scored better (`--no-gap … --term T --better …`).
-When the person states a lasting preference, record their words at once with `sisi learn`. When session start says
+Record a stated lasting preference in the person's words at once: `sisi learn --level L`. When session start says
 rules need organizing, have a cheap worker do it in the background.
 
 ## 9. Fix what you see

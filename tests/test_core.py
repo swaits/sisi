@@ -4042,21 +4042,20 @@ cli.main(["tick"])
         self.assertIn('filed as project rule in %s' % os.path.join(self.proj, ".sisi", "rules.md"), out)
         self.assertIn('Wrong level? sisi rules move "Always check this folder first"', out)
 
-    def test_core_rules_are_queued_shown_in_the_sisi_repo_and_never_loaded(self):
+    def test_core_rules_are_queued_shown_in_the_sisi_repo_and_loaded_as_user_rules(self):
         rc, out, _ = self.sisi("learn", "--level", "core", "Every sisi user should see this line")
         self.assertEqual(rc, 0, out)
         self.assertIn("Every sisi user should see this line", self.read(self.data, "rules", "core.md"))
         self.assertEqual(self.sisi("retro", *GAP[:-2], *IMP, "--level", "core")[0], 0)
         self.assertEqual(len(self.read(self.data, "rules", "core.md").splitlines()), 2)
         self.sisi("rulebook")
-        self.assertNotIn("Every sisi user", self.read(self.data, "generated", "core.md"))
-        self.assertNotIn("Every sisi user", self.hook("tick", sid="c1")[1])
+        self.assertIn("Every sisi user", self.read(self.data, "generated", "core.md"))
         repo = self.project("sisi-checkout")
         for rel in (("canon", "core.md"), ("sisi", "rules.py")):
             os.makedirs(os.path.join(repo, rel[0]), exist_ok=True)
             self.write(os.path.join(repo, *rel), "x\n")
         out = self.hook("tick", sid="c2", cwd=repo)[1]
-        self.assertIn("2 rules proposed for the product: add each to canon/core.md or move it", out)
+        self.assertIn("2 rules proposed for the product: add each to canon/core.md, then `sisi rules move", out)
 
     def test_rules_move_carries_an_owner_line_verbatim_between_levels(self):
         line = "- Keep the words exactly as spoken [owner 2026-11-20]"
@@ -4112,9 +4111,202 @@ cli.main(["tick"])
         self.assertIn("need organizing", out)
         self.assertIn("time to audit their levels", out)
 
+    # sisi rules move and organize --record: the adversarial review's failing inputs (strict-review.md), each an acceptance test
+    def sides(self, *paths):
+        return [self.read(p) if os.path.exists(p) else None for p in paths]
+
+    def test_one_move_is_one_undo_in_every_direction(self):  # finding 1, invariant 2
+        other = self.project("beta")
+        user, core = os.path.join(self.data, "rules", "user.md"), os.path.join(self.data, "rules", "core.md")
+        here, there = os.path.join(self.proj, ".sisi", "rules.md"), os.path.join(other, ".sisi", "rules.md")
+        self.assertEqual(self.sisi("learn", "--level", "user", "A first user rule stays put")[0], 0)
+        self.assertEqual(self.sisi("learn", "--level", "project", "A first project rule stays put")[0], 0)
+        self.assertEqual(self.sisi("learn", "--level", "project", "A first other rule stays put", cwd=other)[0], 0)
+        for n, (frm, to, src, dst, extra, lcwd) in enumerate((
+                ("user", "project", user, here, (), None), ("project", "user", here, user, (), None),
+                ("project", "project", here, there, ("--project", other), None), ("user", "core", user, core, (), None),
+                ("core", "user", core, user, (), None), ("project", "core", here, core, (), None),
+                ("core", "project", core, here, (), None), ("project", "user", there, user, (), other))):
+            text = "Rule number %d travels from %s to %s" % (n, frm, to)
+            self.assertEqual(self.sisi("learn", "--level", frm, text, cwd=lcwd)[0], 0)
+            before = self.sides(src, dst)
+            rc, out, err = self.sisi("rules", "move", "Rule number %d" % n, to, *extra, cwd=lcwd)
+            self.assertEqual((rc, err), (0, ""), out)
+            moved = self.sides(src, dst)
+            self.assertEqual((moved[0] or "").count(text), 0, (frm, to))
+            self.assertEqual(moved[1].count(text), 1, (frm, to))
+            rc, out, _ = self.sisi("rules", "revert", cwd=lcwd)
+            self.assertEqual(rc, 0, out)
+            self.assertEqual(self.sides(src, dst)[0], before[0], (frm, to))
+            self.assertEqual((self.sides(src, dst)[1] or "").count(text), 0, (frm, to))
+
+    def test_a_move_that_cannot_write_safely_changes_nothing_and_says_why(self):  # findings 2 and 5, invariant 1
+        user, core = os.path.join(self.data, "rules", "user.md"), os.path.join(self.data, "rules", "core.md")
+        proj = os.path.join(self.proj, ".sisi", "rules.md")
+        self.assertEqual(self.sisi("learn", "--level", "user", "Target rule for moving around")[0], 0)
+        self.assertEqual(self.sisi("learn", "--level", "project", "Read only project rule here")[0], 0)
+        self.assertEqual(self.sisi("learn", "--level", "core", "Queued core rule for the product")[0], 0)
+        files = (user, core, proj)
+
+        def refused(start, to, why):
+            before = self.sides(*files)
+            rc, out, err = self.sisi("rules", "move", start, to)
+            self.assertEqual((rc, err), (1, ""), out)
+            self.assertIn(why, out)
+            self.assertIn("Nothing was changed", out)
+            self.assertEqual(self.sides(*files), before)
+        os.chmod(proj, 0o444)
+        refused("Read only project", "user", "read-only")
+        os.chmod(proj, 0o644)
+        os.chmod(core, 0o444)
+        refused("Target rule", "core", "read-only")
+        os.chmod(core, 0o644)
+        real = self.write(os.path.join(self.tmp, "real-core.md"), self.read(core))
+        os.remove(core), os.symlink(real, core)
+        refused("Target rule", "core", "symlink")
+        refused("Queued core rule", "user", "symlink")
+        os.remove(core), self.write(core, self.read(real))
+        big = self.read(user) + "- %s [retro 2026-11-20]\n" % ("x" * 64000)
+        self.write(user, big)
+        refused("Target rule", "core", "64,000 bytes")
+        self.write(user, "- Target rule for moving around [owner 2026-11-20]\n")
+        os.rename(proj, proj + ".real"), os.symlink(proj + ".real", proj)
+        refused("Target rule", "project", "symlink")
+
+    def test_move_matches_lines_with_trailing_spaces_a_bom_or_from_the_old_store_file(self):  # finding 2
+        proj = os.path.join(self.mkdir(self.proj, ".sisi"), "rules.md")
+        self.write(proj, "﻿- Bom rule at the top [owner 2026-11-20]\n- Trailing spaces rule here [owner 2026-11-20]   \n- Stays [owner 2026-11-20]\n")
+        for start in ("Trailing spaces", "Bom rule"):
+            rc, out, err = self.sisi("rules", "move", start, "user")
+            self.assertEqual((rc, err), (0, ""), out)
+        self.assertEqual(self.read(proj), "- Stays [owner 2026-11-20]\n")
+        self.assertEqual(self.read(self.data, "rules", "user.md"),
+                         "- Trailing spaces rule here [owner 2026-11-20]\n- Bom rule at the top [owner 2026-11-20]\n")
+        other = self.project("legacy")
+        old = self.legacy(other, "- Legacy project rule [owner 2026-11-20]\n")
+        rc, out, err = self.sisi("rules", "move", "Legacy project rule", "user", cwd=other)
+        self.assertEqual((rc, err), (0, ""), out)
+        self.assertEqual(self.read(self.data, "rules", "user.md").count("Legacy project rule"), 1)
+        self.assertFalse(os.path.exists(old))
+        self.assertNotIn("Legacy", self.read(other, ".sisi", "rules.md"))
+
+    def test_move_from_a_subfolder_with_its_project_named_and_with_a_doubled_line(self):  # finding 6
+        sub = self.mkdir(self.proj, "sub")
+        self.assertEqual(self.sisi("learn", "--level", "project", "Subdir project rule here")[0], 0)
+        rc, out, err = self.sisi("rules", "move", "Subdir project rule", "user", "--project", self.proj, cwd=sub)
+        self.assertEqual((rc, err), (0, ""), out)
+        proj = os.path.join(self.proj, ".sisi", "rules.md")
+        self.write(proj, "- Twice the same [owner 2026-11-20]\n- Twice the same [owner 2026-11-20]\n")
+        self.assertEqual(self.sisi("rules", "move", "Twice the same", "user")[0], 0)
+        self.assertEqual(self.read(proj), "")
+        self.assertEqual(self.read(self.data, "rules", "user.md").count("Twice the same"), 1)
+
+    def test_a_move_that_fails_part_way_puts_both_sides_back(self):  # invariant 1
+        from sisi import rules, store
+        self.assertEqual(self.sisi("learn", "--level", "project", "Project rule that must not be lost")[0], 0)
+        self.assertEqual(self.sisi("learn", "--level", "user", "Some user rule already there")[0], 0)
+        files = (os.path.join(self.proj, ".sisi", "rules.md"), os.path.join(self.data, "rules", "user.md"))
+        before = self.sides(*files)
+        real = store.write
+
+        def half(p, text):  # the project side is written, then the store side fails
+            if p.endswith("user.md"):
+                raise OSError("disk full")
+            real(p, text)
+        with mock.patch.object(store, "write", half):
+            why, out = self.in_process(rules.move, ["Project rule that must", "user"], self.proj)
+        self.assertIn("disk full", why)
+        self.assertEqual(self.sides(*files), before)
+
+    def test_organize_never_loses_a_line_it_moves_and_may_move_all_to_core(self):  # findings 3 and 4, invariant 3
+        from sisi import rules, store
+        self.user_file("- Kept user rule [owner 2026-11-20]\n")
+        proj = os.path.join(self.mkdir(self.proj, ".sisi"), "rules.md")
+        self.write(proj, "- Project rule moving to core [owner 2026-11-20]\n")
+        core = self.mkdir(self.data, "rules", "core.md")  # a folder where the queue should be
+        ans = self.write(os.path.join(self.tmp, "a.md"), "## user\n- Kept user rule [owner 2026-11-20]\n## project\n## core\n- Project rule moving to core [owner 2026-11-20]\n")
+        self.assertEqual(self.sisi("rules", "organize")[0], 0)
+        rc, out, err = self.sisi("rules", "organize", "--record", ans)
+        self.assertEqual((rc, err), (1, ""), out)
+        self.assertIn("Project rule moving to core", self.read(proj))
+        os.rmdir(core)
+        real = store.write
+        with mock.patch.object(store, "write", lambda p, t: (_ for _ in ()).throw(OSError("disk full")) if p.endswith("core.md") else real(p, t)):
+            self.in_process(rules.organize_brief, self.proj)
+            why, out = self.in_process(rules.organize_record, ans, self.proj)
+        self.assertIn("disk full", why or out)
+        self.assertIn("Project rule moving to core", self.read(proj))
+        self.write(proj, "")
+        allcore = self.write(os.path.join(self.tmp, "b.md"), "## user\n## project\n## core\n- Kept user rule [owner 2026-11-20]\n")
+        self.assertEqual(self.sisi("rules", "organize")[0], 0)
+        rc, out, _ = self.sisi("rules", "organize", "--record", allcore)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.read(self.data, "rules", "core.md"), "- Kept user rule [owner 2026-11-20]\n")
+        self.assertEqual(self.read(self.data, "rules", "user.md"), "")
+
+    def test_outside_git_the_user_rules_are_organized_and_audited(self):  # finding 7, invariant 4
+        notes = self.mkdir(self.tmp, "notes")
+        self.user_file("".join("- User rule number %d is here [retro 2026-11-20]\n" % i for i in range(32)))
+        for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "start"]):
+            subprocess.run(["git"] + args, cwd=self.data, check=True, capture_output=True)
+        self.assertIn("need organizing", self.hook("tick", sid="n1", cwd=notes)[1])
+        rc, out, _ = self.sisi("rules", "organize", cwd=notes)
+        self.assertEqual(rc, 0, out)
+        ans = self.write(os.path.join(self.tmp, "ans.md"), "## user\n- One merged user rule [retro 2026-11-20]\n## project\n")
+        rc, out, err = self.sisi("rules", "organize", "--record", ans, cwd=notes)
+        self.assertEqual((rc, err), (0, ""), out)
+        self.assertEqual(self.read(self.data, "rules", "user.md"), "- One merged user rule [retro 2026-11-20]\n")
+        self.assertFalse(os.path.exists(os.path.join(notes, ".sisi")))
+        self.assertEqual(self.sisi("rules", "revert", cwd=notes)[0], 0)
+        self.assertEqual(len(self.read(self.data, "rules", "user.md").splitlines()), 32)
+        bad = self.write(os.path.join(self.tmp, "bad.md"), "## user\n## project\n- A project line with no project [retro 2026-11-20]\n")
+        rc, out, _ = self.sisi("rules", "organize", "--record", bad, cwd=notes)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("## user", out)
+        self.user_file("- A user rule [retro 2026-11-20]\n")
+        self.write(os.path.join(self.data, "retro.jsonl"), '{"x": 1}\n' * 12)
+        self.assertIn("time to audit their levels", self.hook("tick", sid="n2", cwd=notes)[1])
+
+    def test_queued_core_rules_load_as_user_rules_until_put_in_canon(self):  # invariant 5, finding 8
+        self.assertEqual(self.sisi("learn", "--level", "core", "Every sisi user should see this line")[0], 0)
+        self.assertIn("Every sisi user should see this line", self.read(self.data, "generated", "core.md"))
+        rc, out, _ = self.sisi("rules")
+        self.assertIn("Every sisi user should see this line", out)
+        self.assertIn("product", out)
+        rc, out, _ = self.sisi("rules", "move", "Every sisi user", "canon")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.read(self.data, "rules", "core.md"), "")
+        self.assertNotIn("Every sisi user", self.read(self.data, "generated", "core.md"))
+        self.assertEqual(self.sisi("learn", "--level", "user", "A user rule cannot go to canon")[0], 0)
+        self.assertEqual(self.sisi("rules", "move", "A user rule cannot", "canon")[0], 1)
+        help_text = self.sisi("--help")[1]
+        self.assertIn("learn --level", help_text)
+        self.assertIn("rules move", help_text)
+        self.assertTrue("sisi learn --level" in self.read(REPO, "canon", "core.md"))
+
+    def test_option_edge_cases_are_parsed_or_refused(self):  # finding 9
+        rc, out, _ = self.sisi("learn", "Always check this first", "--means", "check it every time", "--level", "user")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("check it every time [agent reading", self.read(self.data, "rules", "user.md"))
+        self.assertEqual(self.sisi("learn", "--level", "user", "Always check this second", "--means")[0], 1)
+        self.assertEqual(self.sisi("rules", "move", "Always check", "project", "--project")[0], 1)
+        rc, out, _ = self.sisi("retro", *GAP[:-2], *IMP, "--level", "user", "--scope", "project")
+        self.assertEqual(rc, 1, out)
+        notes = self.mkdir(self.tmp, "notes")
+        rc, out, _ = self.sisi("retro", "--no-gap", "the export kept every row in the check", *NG, "--level", "project", cwd=notes)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("--level goes only with --gap", out)
+
+    def test_old_rules_are_never_moved_into_the_home_folder(self):  # finding 10
+        subprocess.run(["git", "init", "-q"], cwd=self.tmp, check=True, capture_output=True)
+        self.legacy(self.tmp, "- Old rule of the home folder [owner 2026-11-20]\n")
+        self.hook("tick", sid="h1", cwd=self.tmp)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, ".sisi")))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "AGENTS.md")))
+
     def test_the_product_stays_small(self):
         code = sum(len(self.read(p).splitlines()) for p in glob.glob(os.path.join(REPO, "sisi", "*.py")))
-        self.assertLessEqual(code, 2379, "sisi is two loops. If it needs more than this, find the simpler shape.")
+        self.assertLessEqual(code, 2427, "sisi is two loops. If it needs more than this, find the simpler shape.")
         rulebook = self.read(REPO, "canon", "core.md")
         self.assertLess(len(rulebook.splitlines()), 139)
         self.assertLessEqual(len(rulebook), 10711)

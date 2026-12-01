@@ -15,7 +15,7 @@ USAGE = """Record one of these:
   sisi retro --gap "<where the work fell short of the objective, with the evidence>" \\
              --cause "<the root cause>" \\
              --improve "<the instruction that would have prevented it, worded as a rule>" --term TERM --problem N|"..." --level core|user|project
-      Cite an existing problem number N from the list above, or give new words to open one. The improvement becomes a rule at once: --level project: this git repo only; user: all your work; core: queued for the sisi product (never loaded). --scope works as --level.
+      Cite an existing problem number N from the list above, or give new words to open one. The improvement becomes a rule at once: --level project: this git repo only; user: all your work; core: queued for the sisi product (a user rule until it is in the product). --scope works as --level.
   sisi retro --no-gap "<what shows the work met the objective>" --term TERM \\
              --better "<one concrete thing that would have scored better on that term, 5+ words>"
       TERM is where the work fell short, or could most have scored better: %s.
@@ -211,6 +211,9 @@ def run(args, cwd=None):
         return report(sid, cwd) or 0
     opt = _options(args)
     scope, level, term, better, problem = [(opt or {}).pop(k, None) for k in ("scope", "level", "term", "better", "problem")]
+    if level and scope and level != scope:
+        print("sisi retro: --level %s and --scope %s disagree; give one of them." % (level, scope))
+        return 1
     scope = level or scope
     kind = (None if not opt or (scope is not None and scope not in (rules.CORE, rules.USER, rules.PROJECT))
             else "later" if set(opt) == {"later"} and _words(opt, "later", 3)
@@ -290,4 +293,5 @@ def run(args, cwd=None):
             print(rules.due(cwd))
     else:
         print("recorded." if kind == "no-gap" else "noted: the retro waits until this work ends.")
+        scope and print("(--level goes only with --gap; it was ignored.)")
     return 0
