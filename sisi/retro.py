@@ -303,7 +303,7 @@ def run(args, cwd=None):
             print("opened problem %d '%s'." % (prob["num"], prob["name"]))
             like and print("this looks like problem %d '%s'; if it is, record it with --problem %d next time" % (like["num"], like["name"], like["num"]))
         try:
-            added, warn = rules.add(opt["improve"], scope, "retro", cwd)
+            added, warn = rules.add(opt["improve"], scope, "retro", cwd, problem=prob["num"])
             print(warn or ("recorded. In force from the next session%s: %s" % (
                 " in every project" if scope == rules.USER else " in this project", added) if scope != rules.CORE else "recorded, queued for the product: %s" % added))
             print(rules.filed(scope, opt["improve"], cwd))

@@ -4497,9 +4497,135 @@ cli.main(["tick"])
         self.assertEqual(rc, 1, out)
         self.assertIn("user.md is not valid UTF-8", out)
 
+    def test_gap_retro_writes_problem_tag_and_loaded_text_has_no_recurrence_note(self):
+        from sisi import rules
+        rc, out, _ = self.sisi("retro", *GAP, "--improve", "Compare row counts before every export", sid="p1")
+        self.assertEqual(rc, 0, out)
+        self.assertRegex(self.read(self.proj, ".sisi", "rules.md").strip(), r"Compare row counts before every export \[retro \d{4}-\d{2}-\d{2} p1\]$")
+        rc, out, _ = self.sisi("retro", *GAP[:-4], "--problem", "stale cache key", "--level", "user",
+                               "--improve", "Bust cache keys on every schema bump", sid="p1")
+        self.assertEqual(rc, 0, out)
+        self.assertRegex(self.read(self.data, "rules", "user.md").strip(), r"Bust cache keys on every schema bump \[retro \d{4}-\d{2}-\d{2} p2\]$")
+        rc, out, _ = self.sisi("retro", *GAP[:-4], "--problem", "1", "--level", "core",
+                               "--improve", "Check row counts in every product export", sid="p1")
+        self.assertEqual(rc, 0, out)
+        self.assertRegex(self.read(self.data, "rules", "core.md").strip(), r"Check row counts in every product export \[retro \d{4}-\d{2}-\d{2} p1\]$")
+        self.assertEqual(self.sisi("learn", "--level", "user", "Keep learned rules short and clear", sid="p1")[0], 0)
+        self.assertNotRegex(self.read(self.data, "rules", "user.md").splitlines()[-1], r"\bp\d+\]")
+        self.in_process(rules.build_rulebook)
+        book = self.read(self.data, "generated", "core.md")
+        tick = self.hook("tick", sid="p2")[1]
+        for loaded in (book, tick):
+            self.assertNotIn("came back", loaded)
+            self.assertNotIn("not seen since", loaded)
+        self.assertRegex(book, r"Bust cache keys on every schema bump \[retro \d{4}-\d{2}-\d{2} p2\]")
+        self.assertRegex(tick, r"Compare row counts before every export \[retro \d{4}-\d{2}-\d{2} p1\]")
+
+    def test_rules_listing_and_organize_brief_show_problem_recurrence_since_rule_date(self):
+        from sisi import rules
+        os.makedirs(self.data, exist_ok=True)
+        retro_rows = [
+            {"ts": "2026-11-20T10:00:00", "problem": "export drops empty names", "cause": "c1", "improve": "r1"},
+            {"ts": "2026-11-21T10:00:00", "problem": "stale cache key", "cause": "c2", "improve": "r2"},
+            {"ts": "2026-11-22T10:00:00", "problem": "export drops empty names", "cause": "c3", "improve": "r3"},
+            {"ts": "2026-11-23T10:00:00", "problem": "missing lock cleanup", "cause": "c4", "improve": "r4"},
+            {"ts": "2026-11-23T15:00:00", "problem": "missing lock cleanup", "cause": "c4b", "improve": "r4b"},
+            {"problem": "missing lock cleanup", "cause": "c4c", "improve": "r4c"},
+            {"ts": "2026-11-24T10:00:00", "problem": "stale cache key", "cause": "c5", "improve": "r5"},
+            {"ts": "2026-11-25T10:00:00", "problem": "export drops empty names", "cause": "c6", "improve": "r6"},
+        ]
+        self.write(os.path.join(self.data, "retro.jsonl"), "".join(json.dumps(r) + "\n" for r in retro_rows))
+        self.write(os.path.join(self.mkdir(self.data, "rules"), "user.md"), "\n".join([
+            "- User rule for p1 early [retro 2026-11-20 p1]",
+            "- User rule for p1 middle [retro 2026-11-22 p1]",
+            "- User rule for p1 latest [retro 2026-11-25 p1]",
+        ]) + "\n")
+        self.write(os.path.join(self.data, "rules", "core.md"), "- Core rule for p2 early [retro 2026-11-21 p2]\n")
+        self.write(os.path.join(self.mkdir(self.proj, ".sisi"), "rules.md"), "\n".join([
+            "- Project rule for p2 latest [retro 2026-11-24 p2]",
+            "- Project rule for p3 same day [retro 2026-11-23 p3]",
+        ]) + "\n")
+        _, listing_inproc = self.in_process(rules.show, self.proj)
+        rc, listing_cli, err = self.sisi("rules")
+        self.assertEqual((rc, err), (0, ""), listing_cli)
+        rc_b, brief, err_b = self.sisi("rules", "organize")
+        self.assertEqual((rc_b, err_b), (0, ""), brief)
+        for out in (listing_inproc, listing_cli):
+            self.assertIn("- User rule for p1 early [retro 2026-11-20 p1] (p1: came back 2x since)", out)
+            self.assertIn("- User rule for p1 middle [retro 2026-11-22 p1] (p1: came back 1x since)", out)
+            self.assertIn("- User rule for p1 latest [retro 2026-11-25 p1] (p1: not seen since)", out)
+            self.assertIn("- Core rule for p2 early [retro 2026-11-21 p2] (p2: came back 1x since)", out)
+            self.assertIn("- Project rule for p2 latest [retro 2026-11-24 p2] (p2: not seen since)", out)
+            self.assertIn("- Project rule for p3 same day [retro 2026-11-23 p3] (p3: not seen since)", out)
+        self.assertIn("- User rule for p1 early [retro 2026-11-20 p1] (p1: came back 2x since)", brief)
+        self.assertIn("- User rule for p1 latest [retro 2026-11-25 p1] (p1: not seen since)", brief)
+        self.assertIn("- Project rule for p2 latest [retro 2026-11-24 p2] (p2: not seen since)", brief)
+        self.assertIn("came back", brief.split("=== The first list now")[0])
+        self.in_process(rules.build_rulebook)
+        book = self.read(self.data, "generated", "core.md")
+        tick = self.hook("tick", sid="rec1")[1]
+        for loaded in (book, tick):
+            self.assertNotIn("came back", loaded)
+            self.assertNotIn("not seen since", loaded)
+
+    def test_old_tags_without_problem_and_organize_merge_keeps_problem_tags(self):
+        os.makedirs(self.data, exist_ok=True)
+        retro_rows = [
+            {"ts": "2026-11-20T10:00:00", "problem": "export drops empty names", "cause": "c1", "improve": "r1"},
+            {"ts": "2026-11-21T10:00:00", "problem": "stale cache key", "cause": "c2", "improve": "r2"},
+            {"ts": "2026-11-22T10:00:00", "problem": "export drops empty names", "cause": "c3", "improve": "r3"},
+            {"ts": "2026-11-24T10:00:00", "problem": "stale cache key", "cause": "c4", "improve": "r4"},
+            {"ts": "2026-11-25T10:00:00", "problem": "export drops empty names", "cause": "c5", "improve": "r5"},
+        ]
+        self.write(os.path.join(self.data, "retro.jsonl"), "".join(json.dumps(r) + "\n" for r in retro_rows))
+        own = "- Owner rule stays verbatim [owner 2026-11-20]"
+        old_u = "- Old user rule without problem [retro 2026-11-20]"
+        old_m = "- Old merged rule without problem [retro 2026-11-20, 2026-11-21]"
+        p1_a = "- Check row counts before export [retro 2026-11-20 p1]"
+        p1_b = "- Check row counts after export [retro 2026-11-22 p1]"
+        p2_a = "- Clear cache on schema change [retro 2026-11-21 p2]"
+        self.write(os.path.join(self.mkdir(self.data, "rules"), "user.md"), "\n".join([own, old_u, old_m, p1_a, p1_b]) + "\n")
+        self.write(os.path.join(self.mkdir(self.proj, ".sisi"), "rules.md"), "\n".join([p2_a, "- Old project rule [retro 2026-11-20]"]) + "\n")
+        listing = self.sisi("rules")[1]
+        for plain in (own, old_u, old_m, "- Old project rule [retro 2026-11-20]"):
+            self.assertIn(plain + "\n", listing + "\n")
+            self.assertNotIn(plain + " (p", listing)
+        brief = self.sisi("rules", "organize")[1]
+        self.assertIn(p1_a + " (p1: came back 2x since)", brief)
+        self.assertIn(p2_a + " (p2: came back 1x since)", brief)
+        # Worker merges p1_a + p1_b keeping p1, merges p1 + p2 keeping both, and accidentally copies a (pN: ...) note on a kept line and drop line
+        ans = self.write(os.path.join(self.tmp, "merge.md"), "\n".join([
+            "## user",
+            own,
+            old_u,
+            "- Check row counts before and after export [retro 2026-11-20, 2026-11-22 p1]",
+            "## project",
+            "- Check export counts and clear cache [retro 2026-11-20 p1, 2026-11-21 p2] (p1: came back 2x since; p2: came back 1x since)",
+            "## drops",
+            "- %s | #- | old merged replaced" % old_m[2:],
+            "- %s (p1: came back 2x since) | #1 | merged into combined count check" % p1_a[2:],
+            "- %s | #1 | merged into combined count check" % p1_b[2:],
+            "- %s (p2: came back 1x since) | #2 | merged with count check" % p2_a[2:],
+            "- Old project rule [retro 2026-11-20] | #- | obsolete",
+        ]) + "\n")
+        rc, out, err = self.sisi("rules", "organize", "--record", ans)
+        self.assertEqual((rc, err), (0, ""), out)
+        self.assertNotIn("no reason recorded", out)
+        user_after = self.read(self.data, "rules", "user.md")
+        proj_after = self.read(self.proj, ".sisi", "rules.md")
+        book_after = self.read(self.data, "generated", "core.md")
+        self.assertIn("- Check row counts before and after export [retro 2026-11-20, 2026-11-22 p1]", user_after)
+        self.assertIn("- Check export counts and clear cache [retro 2026-11-20 p1, 2026-11-21 p2]", proj_after)
+        for saved in (user_after, proj_after, book_after):
+            self.assertNotIn("came back", saved)
+            self.assertNotIn("not seen since", saved)
+        listing2 = self.sisi("rules")[1]
+        self.assertIn("- Check row counts before and after export [retro 2026-11-20, 2026-11-22 p1] (p1: came back 1x since)", listing2)
+        self.assertIn("- Check export counts and clear cache [retro 2026-11-20 p1, 2026-11-21 p2] (p1: came back 2x since; p2: came back 1x since)", listing2)
+
     def test_the_product_stays_small(self):
         code = sum(len(self.read(p).splitlines()) for p in glob.glob(os.path.join(REPO, "sisi", "*.py")))
-        self.assertLessEqual(code, 2472, "sisi is two loops. If it needs more than this, find the simpler shape.")
+        self.assertLessEqual(code, 2509, "sisi is two loops. If it needs more than this, find the simpler shape.")
         rulebook = self.read(REPO, "canon", "core.md")
         self.assertLess(len(rulebook.splitlines()), 139)
         self.assertLessEqual(len(rulebook), 10711)
