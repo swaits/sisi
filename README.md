@@ -7,19 +7,19 @@ the objective, names the gap and its cause, and states the instruction that woul
 instruction becomes a rule at once, and the next session reads it. Now and then a cheap worker audits and
 organizes the rules.
 
-**Delegation.** The lead agent is told to delegate everything, and is stopped when it does the work itself.
+**Delegation.** The lead agent is told to delegate everything, and is reminded when it does the work itself.
 It routes by a models table: which workers you have, what each is good at, what it costs. A research worker
 rebuilds that table when it gets old, and every judged delegation feeds the next research. The lead does not
 choose the worker: `sisi pick CLASS` spins a wheel over the workers of that class (a capability tier: each model is
 in exactly one class, so the wheel never mixes tiers; weighted by table order and by the square of the speed ratio),
-and a delegation to a worker the wheel did not give is refused. One pick, one delegation. A worker that failed for a
+and a delegation to a worker the wheel did not give gets a note. One pick, one delegation. A worker that failed for a
 limit is judged `out` with the provider's message: it is off the wheel for 6 hours, then the wheel tries it again (at most
 4 times a day), and the pick that hands it out says it is a retry. A host that names its models
 shortly (Claude Code's `Agent` tool says `sonnet`) may give one whole segment of the picked model id, so name a worker
 by its full model id (`claude-sonnet-5-5`); anywhere else the name must match whole.
 
 **Done.** Nothing starts before `sisi done` has recorded the goal, the checks that decide success and what the
-person will need next: delegating or editing is refused until then. Every check needs a verdict
+person will need next: delegating or editing gets a note until then. Every check needs a verdict
 (`sisi done --pass N` or `--fail N`) before the turn ends; a turn that changed things, or failed a check,
 is sent to the retro, and any other closes itself, as does work that took under `retro_minutes`, passed every check and delegated nothing. While a delegated job is open and not late, a stop is not held up for checks without a verdict. Each record in `retro.jsonl` carries `session_id`, `retro_seconds` (when demanded),
 the numbers (minutes, messages, tool calls, delegations, checks), the `term` it fell short on (`value`, `evidence`, `time`, `cost`,
@@ -132,6 +132,6 @@ Settings go under `"core"` in `config.json` in your store: `gate`, `meter`, `dir
 `direct_extension` (8), `rules_lines` (30), `rules_chars` (4000), `organize_after` (8), `research_days` (7), `worker_minutes` (90: a delegation is late after this many minutes, or its own `--limit`),
 `shell_workers` (false), `retro_minutes` (5: work that passed every check, delegated nothing and took less than this many minutes from `sisi done` closes without a retro),
 `disk_free_percent` (20), `disk_drop_percent` (5), `checkouts` (8; setting any of these three to 0 turns that tripwire off). Workers are started with the host's own delegation tool, so by default a shell command
-that starts a worker (`opencode`, `muse`, `agy`: the first word of a command line in your models table) is
-refused. Set `"shell_workers": true` to allow it: it is then free on the meter, and needs a pick like any
+that starts a worker (`opencode`, `muse`, `agy`: the first word of a command line in your models table) gets a
+note. Set `"shell_workers": true` to allow it: it is then free on the meter, and needs a pick like any
 delegation, and `sisi pick` prints the command line.
