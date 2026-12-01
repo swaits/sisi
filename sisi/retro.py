@@ -92,35 +92,9 @@ def _problems(recs=None):
     return out
 
 
-_FILLER = {"a", "an", "the", "or", "and", "of", "on", "in", "from", "by", "was", "is", "it", "to", "for",
-           "about", "without", "not", "its", "before", "that"}
-SIMILAR = 0.3  # picked on 12 labelled real name pairs (11/12), held-out 12/12; a suggestion never blocks
-
-
-def _pwords(name):
-    """Content words of a problem name: lowercase, no punctuation or filler, lightly stemmed."""
-    stem = lambda w: next((w[:-len(s)] for s in ("ing", "ed", "s") if len(w) > len(s) + 2 and w.endswith(s)), w)
-    return {stem(w) for w in re.findall(r"[a-z0-9]+", name.lower()) if len(w) > 1 and w not in _FILLER}
-
-
-def _sim(a, b):
-    """Shared content words over the smaller name's word count (0 when either name has none)."""
-    wa, wb = _pwords(a), _pwords(b)
-    return len(wa & wb) / min(len(wa), len(wb)) if wa and wb else 0
-
-
-def _like(name, probs):
-    """The existing problem a new name looks most like, at or above SIMILAR; else None."""
-    hit = max(probs, key=lambda p: _sim(name, p["name"]), default=None)
-    return hit if hit and _sim(name, hit["name"]) >= SIMILAR else None
-
-
 def _problem_lines(probs):
     recent = sorted(probs, key=lambda p: (-p["last_idx"], -p["num"]))[:15]
-    pair = max(((_sim(a["name"], b["name"]), a, b) for i, a in enumerate(recent) for b in recent[i + 1:]), key=lambda x: x[0], default=None)
-    like = {max(pair[1]["num"], pair[2]["num"]): min(pair[1]["num"], pair[2]["num"])} if pair and pair[0] >= SIMILAR else {}
-    return ["  #%d: %s (%d attempt%s, last %s)%s" % (p["num"], p["name"], n := len(p["attempts"]), "" if n == 1 else "s", p["last"],
-            " - looks like #%d" % like[p["num"]] if p["num"] in like else "") for p in recent]
+    return ["  #%d: %s (%d attempt%s, last %s)" % (p["num"], p["name"], n := len(p["attempts"]), "" if n == 1 else "s", p["last"]) for p in recent]
 
 
 def _resolve_problem(problem, probs):
@@ -263,11 +237,10 @@ def run(args, cwd=None):
         print("sisi retro: a piece of work can always be done better. Add --better \"<one concrete thing that would have "
               "scored better on %s, 5+ words>\"; it is recorded, and becomes a rule only if it recurs." % term)
         return 1
-    prob, like = None, None
+    prob = None
     if kind == "gap":
         probs = _problems()
         prob, why = _resolve_problem(problem, probs)
-        like = _like(prob["name"], probs) if prob and prob not in probs else None
         if not prob:
             plines = _problem_lines(probs)
             print(why + ("\nknown problems (most recent first):\n" + "\n".join(plines) + "\nRe-run with --problem N (one of the numbers above) or --problem \"<new problem name>\"."
@@ -301,7 +274,6 @@ def run(args, cwd=None):
             len(ds) > 5 and print("  and %d more" % (len(ds) - 5))
         else:
             print("opened problem %d '%s'." % (prob["num"], prob["name"]))
-            like and print("this looks like problem %d '%s'; if it is, record it with --problem %d next time" % (like["num"], like["name"], like["num"]))
         try:
             added, warn = rules.add(opt["improve"], scope, "retro", cwd, problem=prob["num"])
             print(warn or ("recorded. In force from the next session%s: %s" % (
