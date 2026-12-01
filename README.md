@@ -11,8 +11,9 @@ organizes the rules.
 It routes by a models table: which workers you have, what each is good at, what it costs. A research worker
 rebuilds that table when it gets old, and every judged delegation feeds the next research. The lead does not
 choose the worker: `sisi pick CLASS` spins a wheel over the workers of that class (a capability tier: each model is
-in exactly one class, so the wheel never mixes tiers; weighted by table order and by the square of the speed ratio),
-and a delegation to a worker the wheel did not give gets a note. One pick, one delegation. A worker that failed for a
+in exactly one class, so the wheel never mixes tiers; weighted by table order and by the cube of the speed ratio),
+and a delegation to a worker the wheel did not give gets a note. Recent `bad` verdicts over a worker's last 10
+good/bad jobs also scale its weight down (never to zero), while workers with no bad runs keep their full weight. One pick, one delegation. A worker that failed for a
 limit is judged `out` with the provider's message: it is off the wheel for 6 hours, then the wheel tries it again (at most
 4 times a day), and the pick that hands it out says it is a retry. A host that names its models
 shortly (Claude Code's `Agent` tool says `sonnet`) may give one whole segment of the picked model id, so name a worker
