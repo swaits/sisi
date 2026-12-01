@@ -22,9 +22,9 @@ The learning loop
   sisi rules organize [--record FILE]
                                    the brief for a cheap worker to audit and organize them; record its answer
   sisi rules move "<start>" core|user|project|canon [--project PATH]
-                                   move one rule to another level (canon: out of the queue once it is in canon/core.md)
-  sisi rules revert                undo the last learn, retro, organize or move (a second re-applies it); declines if
-                                   a project file it touched changed since
+                                   move one rule to another level (canon: out of the queue once in canon/core.md)
+  sisi rules revert                undo the last learn, retro or organize (a second re-applies it); declines if the
+                                   project file changed since; a move is not undone: both print the command back
 
 Delegation
   sisi models                      the workers you have: what each is good at and what it costs

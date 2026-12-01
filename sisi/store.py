@@ -113,13 +113,21 @@ def git(args, cwd, timeout=15):
 def commit(message, *paths, put=None):
     """One commit in the person's store holding only these paths, so the change can be undone on its own. `put` ({path: text})
     is written under the lock and committed too: another process's `git add` never reads a file as it is replaced."""
+    history()
     with lock("store"):
-        os.path.isdir(os.path.join(DATA, ".git")) or git(["init", "-q"], DATA)
         [write(p, text) for p, text in (put or {}).items()]
         rel = [os.path.relpath(p, DATA) for p in (*paths, *(put or {}))]
         return (git(["add", "-A", "--"] + rel, DATA)[0] == 0 and
                 (git(["status", "--porcelain", "--"] + rel, DATA) == (0, "") or
                  git(["-c", "user.name=sisi", "-c", "user.email=sisi@localhost", "commit", "-q", "-m", message, "--"] + rel, DATA)[0] == 0))
+
+
+def history():
+    """Start the store's git history once, holding the rules as they are, so no undo goes back past them."""
+    if not os.path.isdir(os.path.join(DATA, ".git")):
+        with lock("store"):
+            os.path.isdir(os.path.join(DATA, ".git")) or [git(a, DATA) for a in (["init", "-q"], ["add", "-A", "--", "rules"], [
+                "-c", "user.name=sisi", "-c", "user.email=sisi@localhost", "commit", "-q", "--allow-empty", "-m", "rules before sisi kept history"])]
 
 
 _roots = {}
