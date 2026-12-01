@@ -6,7 +6,7 @@ from . import rules, store
 DONE_USAGE = """usage: sisi done --goal "<the goal in their words, 5+ words>" --check "<a check that can fail, 4+ words>" [--check ...] \\
                   --next "<what they will need next and what you do about it: now, room, follow-up or drop; 4+ words>"
        sisi done --pass N "<evidence>" | --fail N "<why>"      sisi done: show it"""
-FLAGS = ("--gap", "--cause", "--improve", "--no-gap", "--later", "--scope", "--term", "--better", "--problem")
+FLAGS = ("--gap", "--cause", "--improve", "--no-gap", "--later", "--scope", "--level", "--term", "--better", "--problem")
 TERMS = {"value": "what the person wanted", "evidence": "verified by checks that fit the risk", "time": "elapsed time",
          "cost": "compute and tool cost", "attention": "the person's attention", "learning": "getting better at the next piece of work"}
 TERM_HELP = "--term is one of: %s." % ", ".join(TERMS)
@@ -14,8 +14,8 @@ clean = store.clean
 USAGE = """Record one of these:
   sisi retro --gap "<where the work fell short of the objective, with the evidence>" \\
              --cause "<the root cause>" \\
-             --improve "<the instruction that would have prevented it, worded as a rule>" --term TERM --problem N|"..." [--scope user]
-      Cite an existing problem number N from the list above, or give new words to open one. The improvement becomes a rule at once: in this project, or with --scope user in all your work.
+             --improve "<the instruction that would have prevented it, worded as a rule>" --term TERM --problem N|"..." --level core|user|project
+      Cite an existing problem number N from the list above, or give new words to open one. The improvement becomes a rule at once: --level project: this git repo only; user: all your work; core: queued for the sisi product (never loaded). --scope works as --level.
   sisi retro --no-gap "<what shows the work met the objective>" --term TERM \\
              --better "<one concrete thing that would have scored better on that term, 5+ words>"
       TERM is where the work fell short, or could most have scored better: %s.
@@ -210,9 +210,9 @@ def run(args, cwd=None):
     if not args:
         return report(sid, cwd) or 0
     opt = _options(args)
-    scope, term, better, problem = [(opt or {}).pop(k, None) for k in ("scope", "term", "better", "problem")]
-    scope = scope or rules.PROJECT
-    kind = (None if not opt or scope not in (rules.USER, rules.PROJECT)
+    scope, level, term, better, problem = [(opt or {}).pop(k, None) for k in ("scope", "level", "term", "better", "problem")]
+    scope = level or scope
+    kind = (None if not opt or (scope is not None and scope not in (rules.CORE, rules.USER, rules.PROJECT))
             else "later" if set(opt) == {"later"} and _words(opt, "later", 3)
             else "no-gap" if set(opt) == {"no-gap"} and _words(opt, "no-gap", 5)
             else "gap" if set(opt) == {"gap", "cause", "improve"} and all(_words(opt, k, 4) for k in opt) else None)
@@ -220,6 +220,9 @@ def run(args, cwd=None):
             or (kind != "no-gap" and better)):
         print("sisi retro: that is not a retro yet (each part needs a real sentence; an improvement is at most "
               "400 characters).\n" + USAGE)
+        return 1
+    if kind == "gap" and (why := rules.refuse_level(scope, cwd, "sisi retro --gap ...")):
+        print("sisi retro: " + why)
         return 1
     if kind != "gap" and problem is not None:
         print("sisi retro: --problem goes only with --gap.")
@@ -270,8 +273,9 @@ def run(args, cwd=None):
             print("opened problem %d '%s'." % (prob["num"], prob["name"]))
         try:
             added, warn = rules.add(opt["improve"], scope, "retro", cwd)
-            print(warn or "recorded. In force from the next session%s: %s" % (
-                " in every project" if scope == rules.USER else " in this project", added))
+            print(warn or ("recorded. In force from the next session%s: %s" % (
+                " in every project" if scope == rules.USER else " in this project", added) if scope != rules.CORE else "recorded, queued for the product: %s" % added))
+            print(rules.filed(scope, opt["improve"], cwd))
         except OSError as e:
             print("recorded, but could not write %s (%s)." % (rules.path(scope, cwd) or cwd, e))
         if misses >= 2:

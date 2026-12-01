@@ -11,7 +11,7 @@ import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GAP = ("--gap", "the export dropped rows with empty names until the person noticed",
-       "--cause", "no check compared the row counts before and after", "--term", "evidence")
+       "--cause", "no check compared the row counts before and after", "--term", "evidence", "--level", "project")
 
 
 def tree():
@@ -61,11 +61,11 @@ class OrganizeEvidence(unittest.TestCase):
             return f.read()
 
     def test_brief_has_problem_evidence_and_respects_caps(self):
-        self.assertEqual(self.sisi("retro", "--gap", "export dropped rows with empty names in table",
+        self.assertEqual(self.sisi("retro", "--level", "project", "--gap", "export dropped rows with empty names in table",
                                    "--cause", "first cause missed null guard",
                                    "--improve", "Check null names before exporting rows",
                                    "--term", "evidence", "--problem", "row count mismatch")[0], 0)
-        self.assertEqual(self.sisi("retro", "--gap", "export dropped rows again on blank fields",
+        self.assertEqual(self.sisi("retro", "--level", "project", "--gap", "export dropped rows again on blank fields",
                                    "--cause", "second cause forgot whitespace trim",
                                    "--improve", "Strip whitespace and assert total row count matches",
                                    "--term", "evidence", "--problem", "1")[0], 0)
@@ -85,7 +85,7 @@ class OrganizeEvidence(unittest.TestCase):
         long_cause = "word " * 1000
         for i in range(2, 19):
             cause = long_cause if i == 18 else "cause number %02d in batch" % i
-            self.assertEqual(self.sisi("retro", "--gap", "gap number %02d failed verification check" % i,
+            self.assertEqual(self.sisi("retro", "--level", "project", "--gap", "gap number %02d failed verification check" % i,
                                        "--cause", cause,
                                        "--improve", "Rule number %02d for problem" % i,
                                        "--term", "evidence", "--problem", "problem item %02d" % i)[0], 0)
@@ -116,7 +116,7 @@ class OrganizeEvidence(unittest.TestCase):
         shape = brief.split("Answer with exactly this shape")[1].split("===")[0]
         self.assertLess(shape.index("## project"), shape.index("## drops"))
         self.assertLess(shape.index("## drops"), shape.index("## flags"))
-        self.assertEqual(len(brief.split("=== The first list now")[0].splitlines()), 35)
+        self.assertEqual(len(brief.split("=== The first list now")[0].splitlines()), 40)
         proj_line = self.read(self.proj, ".sisi", "rules.md").splitlines()[0]
         ans = self.write(os.path.join(self.tmp, "ans.md"),
                          "## user\n## project\n- Kept project rule [retro 2026-11-26]\n"
@@ -165,7 +165,7 @@ class OrganizeEvidence(unittest.TestCase):
 
     def test_owner_rules_stay_verbatim_with_drops_format(self):
         self.sisi("prompt", sid="o1", stdin=json.dumps({"session_id": "o1", "cwd": self.proj, "prompt": "Always keep the owner rule verbatim"}))
-        self.assertEqual(self.sisi("learn", "Always keep the owner rule verbatim", sid="o1")[0], 0)
+        self.assertEqual(self.sisi("learn", "--level", "user", "Always keep the owner rule verbatim", sid="o1")[0], 0)
         self.assertEqual(self.sisi("retro", *GAP, "--improve", "Check row counts before export", "--problem", "empty names")[0], 0)
         own = self.read(self.data, "rules", "user.md").splitlines()[0]
         ret = self.read(self.proj, ".sisi", "rules.md").splitlines()[0]
@@ -297,7 +297,7 @@ class OrganizeEvidence(unittest.TestCase):
 
     def test_drops_ignore_kept_owner_and_invented_rules(self):
         self.sisi("prompt", sid="o1", stdin=json.dumps({"session_id": "o1", "cwd": self.proj, "prompt": "Always keep the owner rule verbatim"}))
-        self.assertEqual(self.sisi("learn", "Always keep the owner rule verbatim", sid="o1")[0], 0)
+        self.assertEqual(self.sisi("learn", "--level", "user", "Always keep the owner rule verbatim", sid="o1")[0], 0)
         self.assertEqual(self.sisi("retro", *GAP, "--improve", "Kept retro rule always here", "--problem", "empty names")[0], 0)
         own = self.read(self.data, "rules", "user.md").splitlines()[0]
         ret = self.read(self.proj, ".sisi", "rules.md").splitlines()[0]
