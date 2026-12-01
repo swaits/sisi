@@ -275,7 +275,7 @@ def run(args, cwd=None):
         else:
             print("opened problem %d '%s'." % (prob["num"], prob["name"]))
         try:
-            added, warn = rules.add(opt["improve"], scope, "retro", cwd)
+            added, warn = rules.add(opt["improve"], scope, "retro", cwd, problem=prob["num"])
             print(warn or ("recorded. In force from the next session%s: %s" % (
                 " in every project" if scope == rules.USER else " in this project", added) if scope != rules.CORE else "recorded, queued for the product: %s" % added))
             print(rules.filed(scope, opt["improve"], cwd))
