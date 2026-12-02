@@ -119,7 +119,7 @@ class ModelsResearch(unittest.TestCase):
     def test_brief_asks_for_provider_efficiency_and_one_row_per_provider_class(self):
         rc, brief = self.in_process(models.run, ["research"])
         self.assertEqual(rc, 0)
-        self.assertEqual(brief.splitlines()[0], "sisi chore: models research")
+        self.assertRegex(brief.splitlines()[0], r"^sisi chore: models research [0-9a-f]{8}$")
         self.assertIn("| worker | provider | maker | how to call it | use for | cost | efficiency | good at, bad at | notes |", brief)
         self.assertIn("at most one row per provider per class", brief.lower())
         self.assertIn("most efficient first", brief.lower())
