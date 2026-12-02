@@ -210,8 +210,11 @@ def scope_lines(scope, cwd=None, migrate=True):
     if migrate:
         return _migrate(cwd)[0]
     dest, old = path(PROJECT, cwd), _legacy(cwd)
+    # The store copy first, the project file second: `_move` writes the project file before it removes the store
+    # copy, so a no-lock reader either reads the copy before it goes or knows the project file is already complete.
+    ls = lines(old)
     raw = store.regular(dest, True)[1] if dest and not os.path.islink(os.path.dirname(dest)) else None
-    return list(dict.fromkeys((_parse(raw.decode("utf-8", "replace")) if raw is not None else []) + lines(old)))
+    return list(dict.fromkeys(ls + ((_parse(raw.decode("utf-8", "replace"))) if raw is not None else [])))
 
 
 _in_store = lambda p: p.startswith(os.path.join(store.DATA, ""))
