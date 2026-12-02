@@ -63,8 +63,8 @@ Then one line starting "Fallback order:" that says who takes over when a worker 
 === How delegations went here, newest last ===
 %(outcomes)s
 """
-ASK = ("In the background, give the output of `sisi models research` to a hard-class worker that can search the web "
-       "(`sisi pick hard`: choosing models well pays for itself) and record its answer with `sisi models research --record FILE`.")
+ASK = ("In the background, delegate just the first line of the output of `sisi models research` plus \"Run `sisi chore show <id>` and do what it says\" "
+       "to a hard-class worker that can search the web (`sisi pick hard`: choosing models well pays for itself) and record its answer with `sisi models research --record FILE`.")
 
 
 def table(): return store.data("models.md")
