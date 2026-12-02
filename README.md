@@ -49,6 +49,11 @@ what `install` put in. `sisi update` fetches the newest sisi from the repository
 `sisi release` run through the installed command never copies that release onto itself: it releases the checkout the
 release records it came from when that is a local checkout, and otherwise says to run it from a checkout.
 
+sisi keeps itself current: about once a day, at session start, it checks https://github.com/swaits/sisi in the background
+(no network in the hook itself); when main there is newer than the release in use and its tests pass, it releases it and
+says so once at the next session start (`sisi rollback` goes back). A local release that is not an ancestor of that main
+(newer or diverged) is never replaced. Turn it off or point it elsewhere with `auto_update`, `update_hours` and `update_url`.
+
 ## Which agent tools
 
 `sisi install` looks at the tools in `canon/harnesses.json` (plain data: add a tool by adding a line). A tool that is
