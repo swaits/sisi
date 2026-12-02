@@ -1,4 +1,4 @@
-researched 2026-11-25 — baseline ranking of models (by class, then score descending; score is vals.ai Terminal-Bench 4.0 %, blank if unranked)
+researched 2026-12-02 — baseline ranking of models (by class, then score descending; score is vals.ai Terminal-Bench 4.0 %, blank if unranked; leaderboard last updated 2026-11-19)
 
 | model | maker | class | score | released | list price | benchmarks | good at, bad at |
 |---|---|---|---|---|---|---|---|
