@@ -88,7 +88,7 @@ def own(command):
 def say(text):
     """A hook message, naming sisi by its full path when `sisi` is not on PATH."""
     import shutil
-    return text if shutil.which("sisi") else re.sub(r"(?<![\w/-])sisi(?= [a-z-])", os.path.join(store.LIB, "current", "bin", "sisi"), text)
+    return text if shutil.which("sisi") else "`".join(p if i % 2 == 0 else re.sub(r"(?<![\w/-])sisi(?= (?!chore:|node:)[a-z-])", os.path.join(store.LIB, "current", "bin", "sisi"), p) for i, p in enumerate(text.split("`")))
 
 
 def _begin(state, cwd):
