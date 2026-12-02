@@ -323,6 +323,11 @@ def choose(text, cls, skip=(), review=None, rand=None, speed=None, gone=None, no
 
 def pick(args, cwd=None, rand=None):
     """`sisi pick routine|ordinary|hard [--review-of WORKER] [--not WORKER ...] [--limit MINUTES] [--branch NAME]`: the wheel gives one worker."""
+    node = None
+    if args[:1] == ["--node"]:  # the class and branch come from the plan node
+        from . import plan
+        args, node = plan.for_pick(args, cwd)
+        if node is None: return 1
     cls, skip, review, limit, branch, i = (args[0] if args and args[0] in ("routine", "ordinary", "hard") else None), set(), None, None, None, 1
     while cls and i < len(args):
         if args[i] == "--not" and i + 1 < len(args): skip.add(short(args[i + 1]))
@@ -358,7 +363,7 @@ def pick(args, cwd=None, rand=None):
         with store.session(sid) as s:
             s.setdefault("picked", []).append(w := short(r[0]))
             q = s["pending"] if isinstance(s.get("pending"), dict) else {}
-            s["pending"] = {**q, w: (q[w] if isinstance(q.get(w), list) else []) + [{"limit": limit, "branch": branch}]}  # one entry per pick, claimed in order
+            s["pending"] = {**q, w: (q[w] if isinstance(q.get(w), list) else []) + [{"limit": limit, "branch": branch, "node": node}]}  # one entry per pick, claimed in order
     print("worker: %s (model id: %s)\nstart it with the host's delegation tool; one pick buys one delegation" % (r[0], short(r[0])))
     if store.config()["shell_workers"] or not command(r):
         print("how to call it: " + r[1])
@@ -368,6 +373,10 @@ def pick(args, cwd=None, rand=None):
     if g := gone.get(short(r[0])):  # its last verdict was `out`: a retry, so a quick failure is expected and cheap
         print("retry: this worker hit a limit at %s: %s; if it fails for the limit again, judge it out again and pick another" % (
             clock(g[0]), g[1][:160] + ("…" if len(g[1]) > 160 else "")))
+    from . import plan
+    print(plan.record_line())
+    if node and sid:
+        with store.session(sid) as s: print(plan.header(s["plan"], node))
     return 0
 
 
@@ -467,6 +476,7 @@ def judge(args, cwd=None):
                 isinstance(s.get("reminded"), list) and s.__setitem__("reminded", [x for x in s["reminded"] if x != [wkey, cand]])
                 return sync_late(s, cwd, sid, False) or print("extended %s limit to %d min." % (wkey, lim)) or 0
             isinstance(s.get("meta"), dict) and s["meta"].pop("%s %r" % (wkey, cand), None)
+            if s.get("plan"): from . import plan; plan.judged(s, wkey, cand, args[1])
             if ok_t:
                 began = cand
                 minutes = minutes or max(1, int((now - began) / 60))
