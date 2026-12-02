@@ -78,23 +78,47 @@ def trend():
     return ["measured (pieces of work with numbers):"] + out if len(units) >= 2 else []
 
 
+def _alias_root(amap, n, seen=()):
+    while n in amap and n not in seen:
+        seen, n = (*seen, n), amap[n]
+    return n
+
+
+def _aliases():
+    why, raw = store.regular(store.data(rules.PROBLEMS), True)
+    try:
+        doc = json.loads(raw.decode("utf-8", "replace")) if not why and raw else {}
+    except ValueError:
+        doc = {}
+    amap = {int(k): v for k, v in doc.items() if str(k).isascii() and str(k).isdigit() and type(v) is int and int(k) >= 1 and v >= 1 and int(k) != v} if isinstance(doc, dict) else {}
+    return {k: r for k in amap if (r := _alias_root(amap, k)) != k}
+
+
 def _problems(recs=None):
-    """Known problems derived from retro.jsonl in order of first appearance (1-based number)."""
+    """Known problems derived from retro.jsonl in order of first appearance (1-based number), folding merged aliases."""
     by_key, out = {}, []
     for idx, r in enumerate(store.records("retro.jsonl", 64000000) if recs is None else recs):
         if not (isinstance(r.get("problem"), str) and (name := clean(r["problem"]))):
             continue
         date, key = str(r.get("ts") or "")[:10] or "?", name.lower()
-        p = by_key.get(key) or by_key.setdefault(key, {"num": len(out) + 1, "name": name, "opened": date, "attempts": []})
+        p = by_key.get(key) or by_key.setdefault(key, {"num": len(out) + 1, "name": name, "opened": date, "attempts": [], "merged": []})
         p not in out and out.append(p)
-        p["attempts"].append({"date": date, "cause": str(r.get("cause") or ""), "improve": str(r.get("improve") or "")})
+        p["attempts"].append({"idx": idx, "date": date, "cause": str(r.get("cause") or ""), "improve": str(r.get("improve") or "")})
         p["last"], p["last_idx"] = date, idx
+    for m, n in (_aliases() if recs is None else {}).items():
+        if m <= len(out) and n <= len(out):
+            src, dst = out[m - 1], out[n - 1]
+            src["into"] = n
+            dst["merged"].append((m, src["name"]))
+            dst["attempts"] = sorted(dst["attempts"] + src["attempts"], key=lambda a: a["idx"])
+            dst["last"], dst["last_idx"] = dst["attempts"][-1]["date"], dst["attempts"][-1]["idx"]
     return out
 
 
 def _problem_lines(probs):
-    recent = sorted(probs, key=lambda p: (-p["last_idx"], -p["num"]))[:15]
-    return ["  #%d: %s (%d attempt%s, last %s)" % (p["num"], p["name"], n := len(p["attempts"]), "" if n == 1 else "s", p["last"]) for p in recent]
+    recent = sorted((p for p in probs if not p.get("into")), key=lambda p: (-p["last_idx"], -p["num"]))[:15]
+    return [l for p in recent for n in [len(p["attempts"])]
+            for l in ["  #%d: %s (%d attempt%s, last %s)" % (p["num"], p["name"], n, "" if n == 1 else "s", p["last"]), *["    merged: %s (#%d)" % (name, m) for m, name in p["merged"]]]]
 
 
 def _resolve_problem(problem, probs):
@@ -104,10 +128,11 @@ def _resolve_problem(problem, probs):
         return None, "sisi retro: name the problem in plain words (no secrets, tokens, or long hex/digit strings)."
     if len(norm) > 400:
         return None, "sisi retro: problem name is at most 400 characters."
+    canon = lambda p: probs[p["into"] - 1] if p and p.get("into") else p
     if re.fullmatch(r"[+-]?\d+", norm):
         n = int(norm)
-        return (probs[n - 1], "") if 1 <= n <= len(probs) else (None, "sisi retro: problem #%s does not exist." % norm)
-    return next((p for p in probs if p["name"].lower() == norm.lower()), {"num": len(probs) + 1, "name": norm, "attempts": []}), ""
+        return (canon(probs[n - 1]), "") if 1 <= n <= len(probs) else (None, "sisi retro: problem #%s does not exist." % norm)
+    return canon(next((p for p in probs if p["name"].lower() == norm.lower()), None)) or {"num": len(probs) + 1, "name": norm, "attempts": []}, ""
 
 
 def report(sid, cwd):
@@ -261,7 +286,7 @@ def run(args, cwd=None):
     elif kind != "later":
         record({}, cwd, dict(opt, scope=scope) if kind == "gap" else opt)
     if kind == "gap":
-        found = next((p for p in _problems() if p["name"].lower() == opt["problem"].lower()), None)
+        found = next((p for p in _problems() if not p.get("into") and p["name"].lower() == opt["problem"].lower()), None)
         prior = found["attempts"][:-1] if found else prob["attempts"]
         prob, misses = found or prob, len(prior)
         if misses:

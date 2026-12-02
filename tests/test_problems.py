@@ -13,8 +13,9 @@ import unittest
 from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REAL_HOME = os.path.expanduser("~")
 sys.path.insert(0, REPO)
-from sisi import retro, store
+from sisi import retro, rules, store
 GAP = ("--gap", "the export dropped rows with empty names until the person noticed",
        "--cause", "no check compared the row counts before and after", "--term", "evidence", "--level", "project")
 
@@ -32,17 +33,32 @@ class Problems(unittest.TestCase):
     def setUp(self):
         before = tree()
         self.addCleanup(lambda: self.assertEqual(tree(), before, "a test wrote into the product tree"))
+        book = os.path.join(REAL_HOME, ".claude", "CLAUDE.md")
+        mine = self.read(book) if os.path.exists(book) else None
+        self.addCleanup(lambda: self.assertEqual(self.read(book) if os.path.exists(book) else None, mine, "a test wrote the person's own rules file"))
         self.tmp = tempfile.mkdtemp(prefix="sisi-prob-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.data = os.path.join(self.tmp, "data")
         self.env = dict(os.environ, HOME=self.tmp, SISI_DATA=self.data,
-                        SISI_STATE=os.path.join(self.tmp, "state"), SISI_LIB=os.path.join(self.tmp, "lib"))
+                        SISI_STATE=os.path.join(self.tmp, "state"), SISI_LIB=os.path.join(self.tmp, "lib"),
+                        CLAUDE_CONFIG_DIR=os.path.join(self.tmp, "claude"))
         for name in ("SISI_SESSION_ID", "CLAUDE_ENV_FILE", "XDG_DATA_HOME", "XDG_STATE_HOME", "CODEX_HOME"):
             self.env.pop(name, None)
         self.proj = os.path.join(self.tmp, "alpha")
         os.makedirs(self.proj)
         for args in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "start"]):
             subprocess.run(["git"] + args, cwd=self.proj, check=True, stdin=subprocess.DEVNULL, capture_output=True)
+
+    def in_process(self, fn, *args):
+        out, here = io.StringIO(), os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            with mock.patch.object(store, "DATA", self.data), mock.patch.object(store, "STATE", os.path.join(self.tmp, "state")), \
+                    mock.patch.object(store, "LIB", os.path.join(self.tmp, "lib")), mock.patch.object(store, "HOME", self.tmp), \
+                    mock.patch.dict(os.environ, {k: self.env[k] for k in ("HOME", "CLAUDE_CONFIG_DIR")}), contextlib.redirect_stdout(out):
+                return fn(*args), out.getvalue()
+        finally:
+            os.chdir(here)
 
     def sisi(self, *args, cwd=None, sid=None, stdin=""):
         env = dict(self.env, SISI_SESSION_ID=sid) if sid else self.env
@@ -54,6 +70,10 @@ class Problems(unittest.TestCase):
             fo.seek(0)
             fe.seek(0)
             return r.returncode, fo.read(), fe.read()
+
+    def read(self, *parts):
+        with open(os.path.join(*parts), encoding="utf-8") as f:
+            return f.read()
 
     def records(self):
         p = os.path.join(self.data, "retro.jsonl")
@@ -353,6 +373,177 @@ class Problems(unittest.TestCase):
         self.assertEqual(len(faults_lines), 2, faults_lines)
         self.assertTrue(any("alpha issue" in l for l in faults_lines), faults_lines)
         self.assertTrue(any("bravo issue" in l for l in faults_lines), faults_lines)
+
+    def test_organize_brief_lists_every_problem_and_same_problems_section(self):
+        self.assertEqual(self.sisi("retro", "--level", "project",
+                                   "--gap", "stated a remembered tool behaviour without running the command",
+                                   "--cause", "stated a remembered tool behaviour without checking",
+                                   "--improve", "Run the command before stating tool behaviour",
+                                   "--term", "evidence",
+                                   "--problem", "claimed tool behaviour or timing from memory in a question or fault brief")[0], 0)
+        for i in range(2, 18):
+            self.assertEqual(self.sisi("retro", *GAP, "--improve", "Rule number %02d for problem" % i,
+                                       "--problem", "distinct item %02d" % i)[0], 0)
+        self.assertEqual(self.sisi("retro", "--level", "project",
+                                   "--gap", "inferred driver behaviour from defaults without testing",
+                                   "--cause", "Inferred driver behaviour from lpoptions defaults instead of running the filter chain",
+                                   "--improve", "Push a known test page before claiming driver behaviour",
+                                   "--term", "evidence",
+                                   "--problem", "Unmeasured claims about tool behaviour")[0], 0)
+        brief, _ = self.in_process(rules.organize_brief, self.proj)
+        self.assertIn("## same problems", brief)
+        self.assertIn("N = M", brief)
+        # All 18 problems (beyond the 15-problem cap in _evidence) appear with number, name, and cause
+        self.assertIn("#1:", brief)
+        self.assertIn("claimed tool behaviour or timing from memory in a question or fault brief", brief)
+        self.assertIn("stated a remembered tool behaviour without checking", brief)
+        self.assertIn("#18:", brief)
+        self.assertIn("Unmeasured claims about tool behaviour", brief)
+        self.assertIn("Inferred driver behaviour from lpoptions defaults instead of running the filter chain", brief)
+        self.assertIn("#2:", brief)
+        self.assertIn("distinct item 02", brief)
+
+    def test_merge_problems_counts_misses_opens_fault_and_shows_in_report(self):
+        p1_a = "claimed tool behaviour or timing from memory in a question or fault brief"
+        p1_b = "Unmeasured claims about tool behaviour"
+        p2_a = "push not gated on the test run's exit code"
+        p2_b = "a gating command's exit status was hidden by a display filter"
+        self.assertEqual(self.sisi("retro", *GAP, "--improve", "Run the command before claiming behaviour", "--problem", p1_a)[0], 0)
+        self.assertEqual(self.sisi("retro", *GAP, "--improve", "Gate every push on the test exit code", "--problem", p2_a)[0], 0)
+        self.assertEqual(self.sisi("retro", *GAP, "--improve", "Test the filter chain on a known page first", "--problem", p1_b)[0], 0)
+        self.assertEqual(self.sisi("retro", *GAP, "--improve", "Never pipe a gating command into a filter", "--problem", p2_b)[0], 0)
+
+        self.in_process(rules.organize_brief, self.proj)
+        proj_rules = [l for l in self.read(self.proj, ".sisi", "rules.md").splitlines() if l.startswith("- ")]
+        ans = os.path.join(self.tmp, "merge.md")
+        with open(ans, "w", encoding="utf-8") as f:
+            f.write("## user\n## project\n" + "\n".join(proj_rules) + "\n## same problems\n1 = 3\n2 = 4\n")
+        why, out = self.in_process(rules.organize_record, ans, self.proj)
+        self.assertIsNone(why, out)
+
+        rep = self.sisi("retro")[1]
+        self.assertIn("#1: " + p1_a + " (2 attempts", rep)
+        self.assertIn("#2: " + p2_a + " (2 attempts", rep)
+        self.assertNotIn("#3: " + p1_b, rep)
+        self.assertNotIn("#4: " + p2_b, rep)
+        self.assertIn(p1_b, rep)
+        self.assertIn(p2_b, rep)
+        self.assertLess(rep.index("#1: " + p1_a), rep.index(p1_b))
+        self.assertLess(rep.index("#2: " + p2_a), rep.index(p2_b))
+
+        # Existing numbering stays valid: a new problem gets #5, not #3
+        rc, out, _ = self.sisi("retro", *GAP, "--improve", "Separate problem rule five", "--problem", "separate fifth issue")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("opened problem 5 'separate fifth issue'", out)
+
+        # Citing merged number 3 counts as 2nd miss of #1 and opens its fault
+        rc, out, _ = self.sisi("retro", *GAP, "--improve", "Fourth rule via merged number three", "--problem", "3")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("problem 1 '%s' has come back: 2 misses" % p1_a, out)
+        self.assertIn("opened fault #1", out)
+
+        # Citing merged name p2_b counts as 2nd miss of #2 and opens its fault
+        rc, out, _ = self.sisi("retro", *GAP, "--improve", "Fourth rule via merged name p2_b", "--problem", p2_b)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("problem 2 '%s' has come back: 2 misses" % p2_a, out)
+        self.assertIn("opened fault #2", out)
+
+        # Citing merged number 4 a second time (event happens twice) counts 3 misses on #2 without opening a duplicate fault
+        rc, out, _ = self.sisi("retro", *GAP, "--improve", "Fifth rule via merged number four", "--problem", "4")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("problem 2 '%s' has come back: 3 misses" % p2_a, out)
+        self.assertEqual(len(self.sisi("fault")[1].strip().splitlines()), 2)
+
+        # Citing #5 still resolves to #5
+        rc, out, _ = self.sisi("retro", *GAP, "--improve", "Second rule for fifth issue", "--problem", "5")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("problem 5 'separate fifth issue' has come back: 1 miss", out)
+
+    def test_per_rule_note_counts_citations_through_alias(self):
+        p3_a = "a long real-data run started without its read-only admission check"
+        p3_b = "untested script left for unattended run"
+        os.makedirs(self.data, exist_ok=True)
+        retro_rows = [
+            {"ts": "2026-11-20T10:00:00", "problem": p3_a, "cause": "no admission check", "improve": "Run read-only admission check first"},
+            {"ts": "2026-11-21T10:00:00", "problem": p3_b, "cause": "never dry-ran script", "improve": "Dry-run one item end to end first"},
+        ]
+        with open(os.path.join(self.data, "retro.jsonl"), "w", encoding="utf-8") as f:
+            f.write("".join(json.dumps(r) + "\n" for r in retro_rows))
+        os.makedirs(os.path.join(self.proj, ".sisi"), exist_ok=True)
+        with open(os.path.join(self.proj, ".sisi", "rules.md"), "w", encoding="utf-8") as f:
+            f.write("\n".join([
+                "- Run read-only admission check first [retro 2026-11-20 p1]",
+                "- Dry-run one item end to end first [retro 2026-11-21 p2]",
+            ]) + "\n")
+        ans = os.path.join(self.tmp, "merge3.md")
+        with open(ans, "w", encoding="utf-8") as f:
+            f.write("## user\n## project\n- Run read-only admission check first [retro 2026-11-20 p1]\n- Dry-run one item end to end first [retro 2026-11-21 p2]\n## same problems\n1 = 2\n")
+        self.in_process(rules.organize_brief, self.proj)
+        why, out = self.in_process(rules.organize_record, ans, self.proj)
+        self.assertIsNone(why, out)
+
+        rc, retro_out, _ = self.sisi("retro", *GAP, "--improve", "Verify one sample output before batching", "--problem", "2")
+        self.assertEqual(rc, 0, retro_out)
+        self.assertIn("problem 1 '%s' has come back: 2 misses" % p3_a, retro_out)
+
+        _, listing_inproc = self.in_process(rules.show, self.proj)
+        listing_cli = self.sisi("rules")[1]
+        brief = self.sisi("rules", "organize")[1]
+        for out_txt in (listing_inproc, listing_cli, brief):
+            self.assertIn("[retro 2026-11-20 p1] (p1: came back 2x since)", out_txt)
+            self.assertIn("[retro 2026-11-21 p2] (p2: came back 1x since)", out_txt)
+        self.in_process(rules.build_rulebook)
+        book = self.read(self.data, "generated", "core.md")
+        self.assertNotIn("came back", book)
+
+    def test_bad_same_problems_skipped_and_revert_undoes_aliases(self):
+        p_a = "a long real-data run started without its read-only admission check"
+        p_b = "untested script left for unattended run"
+        self.assertEqual(self.sisi("retro", *GAP, "--improve", "First rule before bad merge", "--problem", p_a)[0], 0)
+        self.assertEqual(self.sisi("retro", *GAP, "--improve", "Second rule before bad merge", "--problem", p_b)[0], 0)
+        rules_path = os.path.join(self.proj, ".sisi", "rules.md")
+        before = self.read(rules_path)
+        self.in_process(rules.organize_brief, self.proj)
+        ans = os.path.join(self.tmp, "bad_merge.md")
+        with open(ans, "w", encoding="utf-8") as f:
+            f.write("\n".join([
+                "## user",
+                "- Kept organized user rule [retro 2026-11-26]",
+                "## project",
+                "- Combined organized project rule [retro 2026-11-26 p1]",
+                "## same problems",
+                "1 = 99",
+                "0 = 1",
+                "1 = 1",
+                "1 = 2",
+                "2 = 1",
+                "not a valid pair",
+            ]) + "\n")
+        why, out = self.in_process(rules.organize_record, ans, self.proj)
+        self.assertIsNone(why, out)
+        self.assertIn("99", out)
+        self.assertIn("0 = 1", out)
+        self.assertIn("1 = 1", out)
+        self.assertIn("2 = 1", out)
+        self.assertIn("not a valid pair", out)
+        # Rest of organize recorded
+        self.assertIn("Combined organized project rule", self.read(rules_path))
+        self.assertIn("Kept organized user rule", self.read(self.data, "rules", "user.md"))
+        # Valid 1 = 2 took effect
+        rep = self.sisi("retro")[1]
+        self.assertIn("#1: " + p_a + " (2 attempts", rep)
+        self.assertNotIn("#2: " + p_b, rep)
+
+        # Revert undoes the organize AND removes the alias
+        rc, rev_out, _ = self.sisi("rules", "revert")
+        self.assertEqual(rc, 0, rev_out)
+        self.assertEqual(self.read(rules_path), before)
+        rep_after = self.sisi("retro")[1]
+        self.assertIn("#1: " + p_a + " (1 attempt", rep_after)
+        self.assertIn("#2: " + p_b + " (1 attempt", rep_after)
+        rc, out, _ = self.sisi("retro", *GAP, "--improve", "Post-revert citation of two", "--problem", "2")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("problem 2 '%s' has come back: 1 miss" % p_b, out)
 
 
 if __name__ == "__main__":
