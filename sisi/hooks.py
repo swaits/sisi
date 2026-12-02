@@ -271,10 +271,12 @@ def gate(p, for_subagent=False):
                 if isinstance(x, list) and len(x) == 2 and x[1] in (starts.get(x[0]) if isinstance(starts.get(x[0]), list) else ())]
         late = models.overdue({"starts": {w: [t for t in v if [w, t] not in seen] for w, v in starts.items() if isinstance(v, list)}, "meta": s.get("meta")})
         reason, demand = " ".join("sisi: " + LATE % (w, time.strftime("%H:%M", time.localtime(t))) for w, t in late), False
-        if not reason and isinstance(s.get("plan"), dict):  # ready nodes not started: dispatch them before the turn ends
+        held = False
+        if not reason and isinstance(s.get("plan"), dict):  # ready worker nodes not started: dispatch them before the turn ends
             from . import plan
             reason = plan.gate(s)
-        if not reason and not s.get("paused"):
+            held = not reason and bool(plan.ready(plan.get(s) or {"nodes": []}))  # only a lead node is ready: the lead may be waiting on its own job
+        if not reason and not s.get("paused") and not held:
             checks = (s.get("done") or {}).get("checks") or []
             unsaid = ["%d. %s" % (i, c["text"]) for i, c in enumerate(checks, 1) if not c["verdict"]]
             failed = [str(i) for i, c in enumerate(checks, 1) if c["verdict"] == "fail"]

@@ -331,13 +331,11 @@ def concurrent(s, i):
 
 
 def gate(s):
-    """End of turn: the ready nodes not started, as a message, or ""."""
+    """End of turn: the ready worker nodes not started, as a message, or ""."""
     p = get(s)
     rd = ready(p) if p else []
     go = [i for i in rd if node(p, i)["cls"] != "lead"]
     if go:
         return "sisi: nodes %s are ready and not started: pick and dispatch them all now in one message (%s)." % (
             ", ".join(go), " ".join("`sisi pick --node %s`" % i for i in go))
-    if rd:
-        return "sisi: node %s is yours and ready: %s. Do it, then `sisi plan --done %s \"<evidence>\"`." % (rd[0], node(p, rd[0])["check"], rd[0])
     return ""
