@@ -15,13 +15,11 @@ METER = ("sisi: %d direct tool calls this turn (the limit is %d). Delegate the r
 GATE = ("sisi: this piece of work changed things and has no retro yet. Run `sisi retro` to see what happened, then record `sisi retro --gap \"<gap>\" --cause \"<cause>\" --improve \"<rule>\" --term <term> --problem N|\"<name>\" --level core|user|project` "
         "or `sisi retro --no-gap \"<evidence>\" --term <term> --better \"<what would score better>\"` (or pause: `sisi retro --later \"<what it waits for>\"`).")
 NODONE = "sisi: no done is recorded yet. Define what the person wants and what comes next now: `sisi done --goal \"<their goal>\" --check \"<a check that can fail>\" [--check ...] --next \"<what comes next and what you do about it>\"`."
-NOPICK = ("sisi: this delegation went to a worker the wheel did not give you (recorded so `sisi judge` still works). Use `sisi pick routine|ordinary|hard` next time "
-          "(--review-of WORKER for a review, --not WORKER if one is out); one pick, one delegation.")
 UNPICKED = ("sisi: the wheel did not give you this worker (or no model is named, so it would run on your own). Run `sisi pick --node ID` "
             "(`sisi pick routine|ordinary|hard` for a `sisi chore:` brief) and name the model it gives.")
 NOLOOK = ("sisi: this brief asks for something the person will look at but states no look (typefaces, sizes, colours, spacing, layout at each width). "
           "Choose it with the person from previews and put it in the brief, or add a line 'Look: <the existing design it follows>'.")
-UNKNOWN = "sisi: the worker you named is not in the models table (recorded so `sisi judge` still works), so the table is out of date. Rebuild it now with a research worker (`sisi models research` prints the brief; `sisi models research --record FILE` records the answer), and use `sisi pick` next time."
+UNKNOWN = "sisi: the worker you named is not in the models table, so the table is out of date. Rebuild it now with a research worker (`sisi models research` prints the brief; `sisi models research --record FILE` records the answer), and use `sisi pick` next time."
 NOSHELL = "sisi: do not shell out to a worker; start it with the host's delegation tool next time."
 FAILED = "sisi: check %s failed. A failed check is a gap: record `sisi retro --gap \"<where it fell short>\" --cause \"<the root cause>\" --improve \"<the rule that prevents it>\" --term <term> --problem N|\"<name>\" --level core|user|project` (or pause: `sisi retro --later \"<what it waits for>\"`)."
 OPEN = "sisi: these checks have no verdict yet: %s. Give each one: `sisi done --pass N \"<evidence>\"` or `sisi done --fail N \"<why>\"` (or pause: `sisi retro --later \"<what it waits for>\"`)."
@@ -183,30 +181,23 @@ def watch(p):
             return 0
         shell = kind == "shell" and models.is_call(command)
         if kind == "delegate" or shell:
-            brief = command if shell else " ".join(v for k in ("prompt", "task", "message", "instructions", "description", "content", "text") if isinstance(v := ti.get(k), str))
+            fields = [command] if shell else [v[:20000] for v in ti.values() if isinstance(v, str)][:20]  # the brief may be in any field
             target = ti.get("target") if isinstance(ti.get("target"), dict) else {}
             names = (ti.get("model"),) if tool == "agent" else (ti.get("model"), target.get("model"), ti.get("agent"))
             text = command if shell else next((n for n in names if n and isinstance(n, str)), "")
-            stop, node = _outside(s, tool, ti, brief, text, shell, names, cfg)
-            if stop and cfg["enforce"]:
-                deny = stop
+            stop, soft, node, chore, probe = _outside(s, tool, ti, fields, text, shell, names, cfg)
+            # deny only a lead (it has had a request) whose call sisi can read; anything else is reminded, never stopped
+            if stop and cfg["enforce"] and s.get("prompts") and any(f.strip() for f in fields):
+                deny = stop + soft
             else:
-                notes += [x for x in stop if x is not UNPICKED]  # the reminder below says it, as before
-                screen_brief_without_look(brief) and notes.append(NOLOOK)
-                table_text = store.read(models.table())
-                if tool != "workflow" and not models.claim(s, text, not shell and bool(names[0])):
-                    known = models.claim(probe := {"picked": [models.short(r[0]) for r in models.rows(table_text)]}, text, True)
-                    if models.usable(table_text):
-                        not shell and text.strip() and not known and models.stale(text)
-                        notes.append(UNKNOWN if not shell and text.strip() and not known else NOPICK)
-                    w = (probe.get("workers_since") or [models.short(text) if not shell else ""])[0]
-                    if re.fullmatch(r"[a-z0-9._/:+-]{1,80}", w):
-                        d = {"picked": [w], "starts": s.get("starts"), "workers_since": s.get("workers_since") if isinstance(s.get("workers_since"), list) else []}
-                        models.claim(d, w) and s.update(starts=d["starts"], workers_since=d["workers_since"])
-                if node and s.get("workers_since"):
+                notes += stop + soft
+                screen_brief_without_look(" ".join(fields)) and notes.append(NOLOOK)
+                s.update(probe)  # the pick this delegation spent, if any
+                chore and s["chores"].remove(chore)
+                if node and probe.get("claimed"):
                     from . import plan
-                    w = s["workers_since"][-1]
-                    plan.start(s, node, w, ((s.get("starts") or {}).get(w) or [time.time()])[-1])
+                    plan.start(s, node, *probe["claimed"])
+                s.pop("claimed", None)
                 s["delegations_since"] = s.get("delegations_since", 0) + 1
                 s.pop("paused", None)
         elif kind == "edit" and not s.get("done"):
@@ -225,30 +216,30 @@ def watch(p):
     return 0
 
 
-ISOLATED = ("agent", "task")  # delegation tools with an `isolation` field (and any `*delegate_task`)
-
-
-def _outside(s, tool, ti, brief, text, shell, names, cfg):
-    """([why, ...], node): every way this delegation strays from what sisi told the lead, and the plan node it starts."""
+def _outside(s, tool, ti, fields, text, shell, names, cfg):
+    """(why it strays, reminder lines, the plan node it starts, the issued chore it spends, the state with its pick spent)."""
     from . import plan
-    why, chore = [], bool(plan.CHORE_LINE.search(brief))
+    why, soft = [], []
+    stray, node, chore = plan.deny(s, fields)
     shell and not cfg["shell_workers"] and why.append(NOSHELL)
     s.get("done") or chore or why.append(NODONE)
-    stray, node = plan.deny(s, brief, chore)
-    stray and (cfg["enforce"] or s.get("plan")) and why.append(stray)  # as reminders, plan notes only once there is a plan
-    for q in (s["pending"].values() if node and isinstance(s.get("pending"), dict) else ()):
-        isinstance(q, list) and q.sort(key=lambda m: not (isinstance(m, dict) and m.get("node") == node))  # this node's pick is spent first
-    if tool != "workflow":
-        probe = json.loads(json.dumps({k: s.get(k) for k in ("picked", "starts", "pending", "meta")}))
-        if not models.claim(probe, text, not shell and bool(names[0])):
-            why.append(UNPICKED)
-        elif node and (m := next((v for k, v in (probe.get("meta") or {}).items() if k not in (s.get("meta") or {})), None)) is not None and m.get("node") not in (None, node):
-            why.append("sisi: this worker was picked for node %s, not %s; pick again with `sisi pick --node %s`." % (m.get("node"), node, node))
-    p = s.get("plan") if isinstance(s.get("plan"), dict) else None
-    if node and (tool in ISOLATED or tool.endswith("delegate_task")) and ti.get("isolation") != "worktree" \
-            and sum(n["cls"] != "lead" for n in p["nodes"]) >= 2:
-        why.append("sisi: node %s runs beside others: start it with isolation \"worktree\" so it gets its own checkout." % node)
-    return why, node
+    stray and (cfg["enforce"] or plan.get(s)) and why.append(stray)  # as reminders, plan notes only once there is a plan
+    probe = json.loads(json.dumps({k: s.get(k) for k in ("picked", "starts", "pending", "meta", "workers_since") if k in s}))
+    table_text = store.read(models.table())
+    if tool != "workflow" and not models.claim(probe, text, not shell and bool(names[0]), node):
+        known = models.known(table_text, text)
+        if models.usable(table_text):  # with no usable table there is nothing to pick from: `sisi models` says to research it
+            not shell and text.strip() and not known and models.stale(text)
+            why.append(UNKNOWN if not shell and text.strip() and not known else UNPICKED)
+    elif tool != "workflow":
+        w = probe["workers_since"][-1]
+        probe["claimed"] = (w, probe["starts"][w][-1])
+        m = (probe.get("meta") or {}).get("%s %r" % probe["claimed"]) or {}
+        node and m.get("node") not in (None, node) and why.append("sisi: this worker was picked for node %s, not %s; pick again with `sisi pick --node %s`." % (m["node"], node, node))
+    if node and plan.concurrent(s, node) and ti.get("isolation") != "worktree":
+        (why if tool in ("agent", "task") or tool.endswith("delegate_task") else soft).append(
+            "sisi: node %s runs beside others: start it with isolation \"worktree\" so it gets its own checkout." % node)
+    return why, soft, node, chore, probe
 
 
 def direct(args, cwd=None):

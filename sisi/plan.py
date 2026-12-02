@@ -3,13 +3,13 @@
 Each node says what it needs first, its own branch, the files it may change and its check; one join brings everything
 back. The hooks hold the lead to it: no delegation outside the plan or out of order, no turn ending while a node is
 ready and not started. The plan lives in the session state and closes with the piece of work."""
-import fnmatch, json, re, time
+import contextlib, fnmatch, re, time
 from . import store
 
 CLASSES = ("routine", "ordinary", "hard", "lead")
 COLS = ("node", "class", "needs", "branch", "files", "check", "why")
-NODE_LINE = re.compile(r"(?im)^\W{0,6}sisi node:\s*([a-z0-9-]{1,30})\b")
-CHORE_LINE = re.compile(r"(?im)^\W{0,6}sisi chore:\s*\S")
+NODE_LINE = re.compile(r"\W{0,6}sisi node:\s*([a-z0-9-]{1,30})\s*$", re.I)
+CHORE_LINE = re.compile(r"\W{0,6}sisi chore:\s*(\S.{0,60}?)\s*$", re.I)
 USAGE = ('usage: sisi plan | sisi plan --record FILE | sisi plan brief | sisi plan --done ID "<evidence>" | sisi plan --fail ID "<why>"\n'
          "  FILE holds one markdown table: | node | class | needs | branch | files | check | why |  (why is optional)")
 
@@ -74,20 +74,16 @@ def parse(text):
 
 def reach(nodes):
     """{id: every id it needs, directly or not}; None when the needs hold a cycle."""
-    by, out = {n["id"]: n for n in nodes}, {}
-    def walk(i, path):
-        if i in path:
-            return None
+    by, out, busy = {n["id"]: n for n in nodes}, {}, set()
+    def walk(i):
+        if i in busy: raise ValueError(i)
         if i not in out:
-            acc = set()
-            for j in by[i]["needs"]:
-                r = walk(j, path | {i})
-                if r is None:
-                    return None
-                acc |= r | {j}
-            out[i] = acc
+            busy.add(i)
+            out[i] = set(by[i]["needs"]).union(*(walk(j) for j in by[i]["needs"]))
+            busy.discard(i)
         return out[i]
-    return out if all(walk(i, frozenset()) is not None for i in by) else None
+    try: return {i: walk(i) for i in by}
+    except ValueError: return None
 
 
 def overlap(a, b):
@@ -95,36 +91,36 @@ def overlap(a, b):
     return a == b or b.startswith(a + "/") or a.startswith(b + "/") or fnmatch.fnmatch(a, b) or fnmatch.fnmatch(b, a)
 
 
+def beside(r, a, b): return a != b and a not in r[b] and b not in r[a]
+
+
 def check(nodes):
     """The first problem with this plan, or ""."""
-    ids = [n["id"] for n in nodes]
-    for n in nodes:
-        if not re.fullmatch(r"[a-z0-9-]{1,30}", n["id"]):
-            return "node id %r is not [a-z0-9-]{1,30}" % n["id"]
-        if ids.count(n["id"]) > 1:
-            return "node %s appears twice" % n["id"]
-        if n["cls"] not in CLASSES:
-            return "node %s has class %r; use one of %s" % (n["id"], n["cls"], ", ".join(CLASSES))
-        if miss := [x for x in n["needs"] if x not in ids]:
-            return "node %s needs %s, which is not a node" % (n["id"], ", ".join(miss))
-        if n["cls"] != "lead" and (not re.fullmatch(r"[A-Za-z0-9._/-]{1,100}", n["branch"]) or n["branch"].startswith("-")):
-            return "node %s needs a branch of its own" % n["id"]
+    ids, seen = {n["id"] for n in nodes}, set()
     branches = [n["branch"] for n in nodes if n["cls"] != "lead"]
-    if dup := sorted({b for b in branches if branches.count(b) > 1}):
-        return "branch %s is given to more than one node; each worker node gets its own" % dup[0]
+    for n in nodes:
+        why = ("node id %r is not [a-z0-9-]{1,30}" % n["id"] if not re.fullmatch(r"[a-z0-9-]{1,30}", n["id"])
+               else "node %s appears twice" % n["id"] if n["id"] in seen
+               else "node %s has class %r; use one of %s" % (n["id"], n["cls"], ", ".join(CLASSES)) if n["cls"] not in CLASSES
+               else "node %s needs %s, which is not a node" % (n["id"], ", ".join(sorted(set(n["needs"]) - ids))) if set(n["needs"]) - ids
+               else "" if n["cls"] == "lead"
+               else "node %s needs a branch of its own" % n["id"] if not re.fullmatch(r"[A-Za-z0-9._/-]{1,100}", n["branch"]) or n["branch"].startswith("-")
+               else "branch %s is given to more than one node; each worker node gets its own" % n["branch"] if branches.count(n["branch"]) > 1
+               else "worker node %s needs files it may change and a check" % n["id"] if not n["files"] or n["check"] in ("", "-") else "")
+        if why: return why
+        seen.add(n["id"])
     r = reach(nodes)
     if r is None:
         return "the needs hold a cycle"
-    for i, a in enumerate(nodes):
-        for b in nodes[i + 1:]:
-            if a["id"] not in r[b["id"]] and b["id"] not in r[a["id"]]:
-                hit = next(((x, y) for x in a["files"] for y in b["files"] if overlap(x, y)), None)
-                if hit:
-                    return "nodes %s and %s can run at the same time but both may change %s / %s: make the files disjoint or make one need the other" % (a["id"], b["id"], *hit)
-    sinks = [n["id"] for n in nodes if not any(n["id"] in m["needs"] for m in nodes)]
+    for a in nodes:
+        for b in nodes:
+            hit = a["id"] < b["id"] and beside(r, a["id"], b["id"]) and next(((x, y) for x in a["files"] for y in b["files"] if overlap(x, y)), None)
+            if hit:
+                return "nodes %s and %s can run at the same time but both may change %s / %s: make the files disjoint or make one need the other" % (a["id"], b["id"], *hit)
+    sinks = [n for n in nodes if not any(n["id"] in m["needs"] for m in nodes)]
     if len(sinks) != 1:
-        return "the plan needs exactly one final join that every node leads to; it ends in %d nodes: %s" % (len(sinks), ", ".join(sinks))
-    return ""
+        return "the plan needs exactly one final join that every node leads to; it ends in %d nodes: %s" % (len(sinks), ", ".join(n["id"] for n in sinks))
+    return "" if sinks[0]["cls"] == "lead" else "the final join %s must be class lead: the lead brings everything back" % sinks[0]["id"]
 
 
 def waves(nodes):
@@ -134,11 +130,22 @@ def waves(nodes):
     return w
 
 
+def get(s):
+    """The session's plan with its state cleaned (a damaged entry counts as not started); None if there is none or it is damaged."""
+    p = s.get("plan")
+    ok = lambda n: isinstance(n, dict) and all(isinstance(n.get(k), t) for k, t in (("id", str), ("cls", str), ("needs", list), ("branch", str), ("files", list), ("check", str)))
+    if not (isinstance(p, dict) and isinstance(p.get("nodes"), list) and p["nodes"] and all(map(ok, p["nodes"]))):
+        return None
+    p["state"] = {k: v for k, v in p["state"].items() if isinstance(v, dict)} if isinstance(p.get("state"), dict) else {}
+    return p
+
+
+def st(p, i): return p["state"].get(i, {}).get("st")
+
+
 def ready(p):
     """Ids of nodes whose needs are all done and that are neither running nor done, in plan order."""
-    st = p.get("state") or {}
-    done = {i for i, v in st.items() if v.get("st") == "done"}
-    return [n["id"] for n in p["nodes"] if st.get(n["id"], {}).get("st") not in ("running", "done") and set(n["needs"]) <= done]
+    return [n["id"] for n in p["nodes"] if st(p, n["id"]) not in ("running", "done") and all(st(p, x) == "done" for x in n["needs"])]
 
 
 def node(p, i): return next((n for n in p["nodes"] if n["id"] == i), None)
@@ -161,40 +168,47 @@ def record_line():
 
 
 def show(p):
-    st, rd, now = p.get("state") or {}, ready(p), time.time()
-    out = []
+    rd, now, out = ready(p), time.time(), []
     for n in p["nodes"]:
-        v = st.get(n["id"], {})
-        s = v.get("st")
-        label = ("running (%s, since %s, %d min)" % (v.get("worker"), time.strftime("%H:%M", time.localtime(v.get("since", now))), (now - v.get("since", now)) / 60)
-                 if s == "running" else "done" if s == "done" else "failed: %s" % v.get("why", "") if s == "failed" and n["id"] in rd
-                 else "ready" if n["id"] in rd else "waiting")
+        v, s = p["state"].get(n["id"], {}), st(p, n["id"])
+        t = v.get("since") if type(v.get("since")) in (int, float) else now
+        label = ("running (%s, since %s, %d min)" % (v.get("worker"), time.strftime("%H:%M", time.localtime(t)), (now - t) / 60) if s == "running"
+                 else "done" if s == "done" else "failed: %s" % v.get("why", "") if s == "failed" and n["id"] in rd else "ready" if n["id"] in rd else "waiting")
         out.append("  %s [%s] %s  needs: %s" % (n["id"], n["cls"], label, ", ".join(n["needs"]) or "-"))
     return out + ["ready: " + (", ".join(rd) or "none")]
+
+
+def issue(name, cwd=None):
+    """A chore brief sisi printed in this session: one delegation may carry its `sisi chore: NAME` line without done or a plan."""
+    if sid := store.current_session(cwd):
+        with store.session(sid) as s:
+            s["chores"] = ((s["chores"] if isinstance(s.get("chores"), list) else []) + [name])[-10:]
 
 
 def run(args, cwd=None):
     sid = store.current_session(cwd)
     if args == ["brief"]:
-        if not sid:
-            return print("sisi plan: no session; run this from the agent's session.") or 1
-        with store.session(sid) as s:
-            d = s.get("done") or {}
+        d = {}
+        if sid:
+            with store.session(sid) as s:
+                d = s.get("done") or {}
         if not d:
             return print('sisi plan: record done first (`sisi done --goal ... --check ... --next ...`); the planning brief is built from it.') or 1
+        issue("plan", cwd)
         return print(BRIEF % {"goal": d["goal"], "next": d["next"], "record": "sisi's " + record_line(),
                               "checks": "\n".join("  %d. %s" % (i, c["text"]) for i, c in enumerate(d["checks"], 1))}) or 0
     if len(args) == 2 and args[0] == "--record":
         nodes, why = parse(store.read(args[1]))
-        why = why or check(nodes)
-        if why:
-            return print("sisi plan: %s. Nothing was recorded." % why) or 1
-        if not sid:
-            return print("sisi plan: no session; run this from the agent's session. Nothing was recorded.") or 1
-        with store.session(sid) as s:
-            old = s.get("plan") if isinstance(s.get("plan"), dict) else {}
-            keep = {n["id"] for n in nodes if node(old, n["id"]) == n} if old.get("nodes") else set()
-            s["plan"] = p = {"nodes": nodes, "state": {i: v for i, v in (old.get("state") or {}).items() if i in keep}}
+        why = why or check(nodes) or ("" if sid else "no session; run this from the agent's session")
+        with store.session(sid) if sid else contextlib.nullcontext({}) as s:
+            old, new = get(s) or {"nodes": [], "state": {}}, {n["id"]: n for n in nodes or []}
+            moved = [i for i, v in old["state"].items() if v.get("st") == "running" and (i not in new or (
+                new[i]["branch"], new[i]["files"]) != (node(old, i)["branch"], node(old, i)["files"]))]
+            why = why or (moved and "node %s is running: keep its id, branch and files in the new plan, or judge it first" % moved[0])
+            if why:
+                return print("sisi plan: %s. Nothing was recorded." % why) or 1
+            keep = {i for i, v in old["state"].items() if v.get("st") == "running" or node(old, i) == new.get(i)}
+            s["plan"] = p = {"nodes": nodes, "state": {i: v for i, v in old["state"].items() if i in keep and i in new}}
         w = waves(nodes)
         print("plan recorded: %d nodes, critical path %d wave(s)." % (len(nodes), max(w.values())))
         for k in range(1, max(w.values()) + 1):
@@ -205,40 +219,41 @@ def run(args, cwd=None):
         mine and print("yours to do now: %s" % ", ".join(mine))
         print(record_line())
         return 0
-    if len(args) == 3 and args[0] in ("--done", "--fail") and len(args[2].split()) >= 3:
-        if not sid:
-            return print("sisi plan: no session.") or 1
+    if len(args) == 3 and args[0] in ("--done", "--fail") and len(args[2].split()) >= 3 and sid:
         with store.session(sid) as s:
-            p = s.get("plan") if isinstance(s.get("plan"), dict) else None
-            if not p or not node(p, args[1]):
-                return print("sisi plan: no node %r in the plan." % args[1]) or 1
-            p.setdefault("state", {})[args[1]] = {"st": "done" if args[0] == "--done" else "failed", ("evidence" if args[0] == "--done" else "why"): store.clean(args[2])}
+            p = get(s)
+            n = node(p, args[1]) if p else None
+            why = ("no node %r in the plan" % args[1] if not n else "node %s is running: its worker's verdict closes it (`sisi judge WORKER good|bad \"<why>\"`)" % args[1]
+                   if args[0] == "--done" and st(p, args[1]) == "running" else "")
+            if why:
+                return print("sisi plan: %s." % why) or 1
+            p["state"][args[1]] = {"st": "done", "evidence": store.clean(args[2])} if args[0] == "--done" else {"st": "failed", "why": store.clean(args[2])}
             print("\n".join(show(p)))
         return 0
     if not args:
         p = None
         if sid:
             with store.session(sid) as s:
-                p = s.get("plan") if isinstance(s.get("plan"), dict) else None
-        if not p:
-            return print("no plan recorded. `sisi plan brief` prints the brief for a planning worker; `sisi plan --record FILE` records its table.") or 0
-        return print("\n".join(show(p))) or 0
+                p = get(s)
+        return print("\n".join(show(p)) if p else "no plan recorded. `sisi plan brief` prints the brief for a planning worker; `sisi plan --record FILE` records its table.") or 0
     print(USAGE)
     return 1
 
 
+def why_not(p, i):
+    return "already " + st(p, i) if st(p, i) in ("running", "done") else "needs not done: " + ", ".join(x for x in node(p, i)["needs"] if st(p, x) != "done")
+
+
 def for_pick(args, cwd=None):
     """`sisi pick --node ID [rest]` as (the class pick's args, the node id), or (None, None) after saying why."""
-    i, sid = (args[1] if len(args) > 1 else ""), store.current_session(cwd)
-    p = None
+    i, sid, p = (args[1] if len(args) > 1 else ""), store.current_session(cwd), None
     if sid:
         with store.session(sid) as s:
-            p = s.get("plan") if isinstance(s.get("plan"), dict) else None
+            p = get(s)
     n = node(p, i) if p else None
     why = ("no plan is recorded: `sisi plan brief`, then `sisi plan --record FILE`" if not p else "no node %r in the plan" % i if not n
            else "node %s is the lead's own: do it and run `sisi plan --done %s \"<evidence>\"`" % (i, i) if n["cls"] == "lead"
-           else "node %s is not ready (%s)" % (i, (p.get("state") or {}).get(i, {}).get("st") or "needs not done: " + ", ".join(
-               x for x in n["needs"] if (p.get("state") or {}).get(x, {}).get("st") != "done")) if i not in ready(p) else "")
+           else "node %s is not ready (%s)" % (i, why_not(p, i)) if i not in ready(p) else "")
     if why:
         print("sisi pick: %s." % why)
         return None, None
@@ -246,59 +261,62 @@ def for_pick(args, cwd=None):
 
 
 def header(p, i):
-    n, st = node(p, i), p.get("state") or {}
-    return "\n".join(["paste at the top of the brief:", "sisi node: " + i, "branch: %s (its own worktree and build folder)" % n["branch"],
+    n = node(p, i)
+    return "\n".join(["paste at the top of the brief (its first line):", "sisi node: " + i, "branch: %s (its own worktree and build folder)" % n["branch"],
                       "may change: " + (", ".join(n["files"]) or "nothing"), "check: " + n["check"],
-                      "needs done: " + (", ".join("%s (%s)" % (x, st.get(x, {}).get("evidence", "")) for x in n["needs"]) or "-")])
+                      "needs done: " + (", ".join("%s (%s)" % (x, p["state"].get(x, {}).get("evidence", "")) for x in n["needs"]) or "-")])
 
 
 def start(s, i, worker, t):
-    p = s.get("plan")
-    if isinstance(p, dict) and node(p, i):
-        p.setdefault("state", {})[i] = {"st": "running", "worker": worker, "since": t}
+    if (p := get(s)) and node(p, i):
+        p["state"][i] = {"st": "running", "worker": worker, "since": t}
 
 
 def judged(s, worker, t, verdict):
-    """A verdict on a worker's job moves its node: good to done, bad or out back to ready."""
-    p = s.get("plan")
-    if not isinstance(p, dict):
-        return
-    st = p.get("state") or {}
-    mine = sorted((v.get("since", 0), i) for i, v in st.items() if v.get("st") == "running" and v.get("worker") == worker)
-    hit = next((i for since, i in mine if since == t), mine[0][1] if mine else None)
+    """A verdict on a worker's job moves the node that job started, matched by worker and start: good to done, bad or out back to ready."""
+    p = get(s)
+    hit = next((i for i, v in p["state"].items() if v.get("st") == "running" and v.get("worker") == worker and v.get("since") == t), None) if p and t is not None else None
     if hit:
-        st[hit] = {"st": "done", "evidence": "judged good"} if verdict == "good" else {"st": "failed", "why": "judged " + verdict}
+        p["state"][hit] = {"st": "done", "evidence": "judged good"} if verdict == "good" else {"st": "failed", "why": "judged " + verdict}
 
 
-def deny(s, brief, chore):
-    """Why this delegation is outside the plan, or "" (the node id it starts is returned too)."""
-    p = s.get("plan") if isinstance(s.get("plan"), dict) else None
-    if chore:
-        return "", None
+def first(fields, rx):
+    """The match of `rx` on the first non-empty line of any of these texts, else None."""
+    return next((m for f in fields if (line := next((l for l in f.splitlines() if l.strip()), "")) and (m := rx.match(line.strip()))), None)
+
+
+def deny(s, fields):
+    """(why this delegation strays from the plan or "", the plan node it starts, the issued chore it spends)."""
+    p, c = get(s), first(fields, CHORE_LINE)
+    if c and c.group(1) in (s.get("chores") if isinstance(s.get("chores"), list) else []):
+        return "", None, c.group(1)
+    if c:
+        return ("sisi: `sisi chore: %s` was not printed by sisi in this session; print that chore's brief again (`sisi plan brief`, "
+                "`sisi models research` or `sisi rules organize`) and send it as printed." % c.group(1)), None, None
     if not p:
         return ("sisi: no plan is recorded. Before handing out work, plan it: `sisi plan brief` prints the brief for a hard planning worker "
-                "(that delegation carries its `sisi chore: plan` line), then `sisi plan --record FILE`. Housekeeping briefs sisi prints carry a `sisi chore: <name>` line."), None
-    m = NODE_LINE.search(brief)
-    if not m:
-        return "sisi: this brief names no plan node. Pick with `sisi pick --node ID` and paste the header it prints (its first line is `sisi node: ID`) at the top of the brief. Ready: %s." % (", ".join(ready(p)) or "none"), None
-    i = m.group(1)
-    if not node(p, i):
-        return "sisi: the brief names node %s, which is not in the plan (`sisi plan` shows it)." % i, None
-    if node(p, i)["cls"] == "lead":
-        return "sisi: node %s is the lead's own; do it yourself and run `sisi plan --done %s \"<evidence>\"`." % (i, i), None
-    if i not in ready(p):
-        st = (p.get("state") or {}).get(i, {}).get("st")
-        return "sisi: node %s is not ready (%s). Ready now: %s (`sisi plan` shows all)." % (i, "already " + st if st else "needs not done: " + ", ".join(
-            x for x in node(p, i)["needs"] if (p.get("state") or {}).get(x, {}).get("st") != "done"), ", ".join(ready(p)) or "none"), None
-    return "", i
+                "(it carries its `sisi chore: plan` line), then `sisi plan --record FILE`."), None, None
+    m = first(fields, NODE_LINE)
+    i = m.group(1).lower() if m else None
+    n = node(p, i) if i else None
+    why = ("sisi: the brief's first line must be `sisi node: ID`: pick with `sisi pick --node ID` and paste the header it prints at the top. Ready: %s." % (", ".join(ready(p)) or "none") if not m
+           else "sisi: the brief names node %s, which is not in the plan (`sisi plan` shows it)." % i if not n
+           else "sisi: node %s is the lead's own; do it yourself and run `sisi plan --done %s \"<evidence>\"`." % (i, i) if n["cls"] == "lead"
+           else "sisi: node %s is not ready (%s). Ready now: %s (`sisi plan` shows all)." % (i, why_not(p, i), ", ".join(ready(p)) or "none") if i not in ready(p) else "")
+    return why, (None if why else i), None
+
+
+def concurrent(s, i):
+    """Can this worker node run at the same time as another worker node?"""
+    p = get(s)
+    r = reach(p["nodes"]) if p else None
+    return bool(r) and any(n["cls"] != "lead" and beside(r, i, n["id"]) for n in p["nodes"])
 
 
 def gate(s):
     """End of turn: the ready nodes not started, as a message, or ""."""
-    p = s.get("plan") if isinstance(s.get("plan"), dict) else None
-    if not p:
-        return ""
-    rd = ready(p)
+    p = get(s)
+    rd = ready(p) if p else []
     go = [i for i in rd if node(p, i)["cls"] != "lead"]
     if go:
         return "sisi: nodes %s are ready and not started: pick and dispatch them all now in one message (%s)." % (

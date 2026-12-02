@@ -160,8 +160,8 @@ def is_call(command_line):
 def known(table_text, text): return claim({"picked": [short(r[0]) for r in rows(table_text)]}, text, True)
 
 
-def claim(s, text, segment=False):
-    """Spend the pick that this delegation's model text names; False when none of the picks fits. With `segment` (the
+def claim(s, text, segment=False, node=None):
+    """Spend the pick that this delegation's model text names (the one made for `node` first); False when none fits. With `segment` (the
     host names its models shortly: `fast` for `maker-fast-2`) one whole `-` segment of a picked id's last `/` part that has a letter fits."""
     for name in s.get("picked") or []:
         if any(re.search(r"(?<![a-z0-9.-])%s(?![a-z0-9.-])" % re.escape(n), text.lower()) for n in (name, name.rsplit("/", 1)[-1])) or (
@@ -170,7 +170,8 @@ def claim(s, text, segment=False):
             t, starts = time.time(), (s["starts"] if isinstance(s.get("starts"), dict) else {})
             starts[name] = (starts[name] if isinstance(starts.get(name), list) else []) + [t]
             s["starts"] = starts  # `sisi judge` times the job from here
-            if isinstance(s.get("pending"), dict) and isinstance(q := s["pending"].get(name), list) and q and isinstance(meta := q.pop(0), dict):
+            if isinstance(s.get("pending"), dict) and isinstance(q := s["pending"].get(name), list) and q and isinstance(meta := q.pop(
+                    next((i for i, m in enumerate(q) if isinstance(m, dict) and node and m.get("node") == node), 0)), dict):
                 s["meta"] = {**(s["meta"] if isinstance(s.get("meta"), dict) else {}), "%s %r" % (name, t): meta}
             s.setdefault("workers_since", []).append(name)
             return True
@@ -245,22 +246,19 @@ def median(v):
     return (v[len(v) // 2] + v[(len(v) - 1) // 2]) / 2
 
 
-def speeds():
-    """Each worker's last 10 timed minutes from its good outcomes, oldest first."""
-    out = {}
+def track():
+    """One pass over the log: (each worker's last 10 timed minutes from its good outcomes, oldest first; its quality factor
+    over its last 10 good/bad outcomes: ((good+1)/(n+2))/((n+1)/(n+2)) = (good+1)/(n+1))."""
+    sp, ql = {}, {}
     for o in store.records("outcomes.jsonl"):
-        if o.get("verdict") == "good" and type(o.get("minutes")) is int and 0 < o["minutes"] <= 10000 and isinstance(o.get("worker"), str):
-            out.setdefault(short(o["model"] if isinstance(o.get("model"), str) and o["model"] else o["worker"]), []).append(o["minutes"])
-    return {w: v[-10:] for w, v in out.items()}
+        w = short(o["model"] if isinstance(o.get("model"), str) and o["model"].strip() else o["worker"] if isinstance(o.get("worker"), str) else "")
+        if w and o.get("verdict") == "good" and type(o.get("minutes")) is int and 0 < o["minutes"] <= 10000: sp.setdefault(w, []).append(o["minutes"])
+        if w and o.get("verdict") in ("good", "bad"): ql.setdefault(w, []).append(o["verdict"] == "good")
+    return {w: v[-10:] for w, v in sp.items()}, {w: (sum(v[-10:]) + 1) / (len(v[-10:]) + 1) for w, v in ql.items()}
 
 
-def qualities():
-    """Each worker's quality factor over its last 10 good/bad outcomes: ((good+1)/(n+2))/((n+1)/(n+2)) = (good+1)/(n+1)."""
-    out = {}
-    for o in store.records("outcomes.jsonl"):
-        w = o["model"] if isinstance(o.get("model"), str) and o["model"].strip() else (o["worker"] if isinstance(o.get("worker"), str) else "")
-        if o.get("verdict") in ("good", "bad") and w.strip(): out.setdefault(short(w), []).append(o["verdict"] == "good")
-    return {w: (sum(v[-10:]) + 1) / (len(v[-10:]) + 1) for w, v in out.items()}
+def speeds(): return track()[0]
+def qualities(): return track()[1]
 
 
 WINDOWS, FLOOR = {"5h": 5 * 3600, "week": 7 * 86400, "month": 30 * 86400}, 0.05
@@ -286,11 +284,11 @@ def plan_use(text, cwd=None, now=None):
         except (KeyError, TypeError, ValueError, AttributeError): pass  # a damaged line spends nothing
     for w, v in (starts.items() if isinstance(starts, dict) else ()):
         times += [(short(w), t) for t in (v if isinstance(v, list) else ()) if type(t) in (int, float)]
-    out = {}
-    [out.setdefault(pkey(r[7]), {}).update(dict.fromkeys(budgets(r[3] + " " + r[8]), 0.0)) for r in by.values()]
+    out, bud = {}, {w: budgets(r[3] + " " + r[8]) for w, r in by.items()}
+    [out.setdefault(pkey(r[7]), {}).update(dict.fromkeys(bud[w], 0.0)) for w, r in by.items()]
     for w, t in times:
         if (r := by.get(w)) and t <= now:
-            for win, n in budgets(r[3] + " " + r[8]).items():
+            for win, n in bud[w].items():
                 if now - t < WINDOWS[win]: out[pkey(r[7])][win] += 1.0 / n
     return {p: u for p, u in out.items() if u}
 
@@ -347,7 +345,7 @@ def pick(args, cwd=None, rand=None):
     if review is not None and not any(short(r[0]) == short(review) for r in rows(text)):
         print("sisi pick: %r is not a worker in the models table; --review-of names the worker whose work is reviewed." % review)
         return 1
-    speed, gone, qual, now = speeds(), away(), qualities(), time.time()
+    (speed, qual), gone, now = track(), away(), time.time()
     r = choose(text, cls, skip, review, rand, speed=speed, gone=gone, now=now, quality=qual, share=shares(plan_use(text, cwd, now)))
     if not r:
         bad = next((maker(x) for x in rows(text) if short(x[0]) == short(review)), None)
@@ -513,7 +511,8 @@ def run(args, cwd=None):
             if stale(): print("\n" + stale())
         return 0
     if args == ["research"]:
-        return print(research_brief()) or 0
+        from . import plan
+        return plan.issue("models research", cwd) or print(research_brief()) or 0
     if len(args) == 3 and args[:2] == ["research", "--record"]:
         why = research_record(args[2])
         return (print("sisi models: %s. Nothing was changed." % why) or 1) if why else 0

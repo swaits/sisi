@@ -3100,7 +3100,7 @@ cli.main(["tick"])
         self.assertIn("8 direct tool calls this turn (the limit is 8)", msg)
         self.assertIn('sisi direct "<reason>"', msg)
         self.assertEqual(self.state()["direct"], 9)
-        # unpicked known and unknown delegations both go through, remind of sisi pick, and record starts for sisi judge
+        # unpicked known and unknown delegations both go through (reminder mode) and remind of sisi pick; jobs started earlier are judged
         self.table(self.CLAUDE)
         self.hook("tick", sid="s2")
         self.hook("prompt", sid="s2", prompt="go")
@@ -3109,7 +3109,7 @@ cli.main(["tick"])
         self.assertIn("sisi pick", self.note(self.tool("Agent", sid="s2", tool_input={"model": "new-maker-9"})))
         with open(os.path.join(self.tmp, "state", "core-sessions", "s2.json"), "r+") as f:
             st = json.load(f)
-            st["starts"]["claude-sonnet-5-5"] = [time.time() - 12 * 60 - 5]
+            st.setdefault("starts", {})["claude-sonnet-5-5"] = [time.time() - 12 * 60 - 5]
             st["starts"]["new-maker-9"] = [time.time() - 7 * 60 - 5]
             f.seek(0), f.truncate(), json.dump(st, f)
         self.assertEqual(self.sisi("judge", "sonnet", "good", "finished the job cleanly", sid="s2")[0], 0)
