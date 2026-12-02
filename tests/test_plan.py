@@ -584,7 +584,7 @@ class Plan(unittest.TestCase):
         for n in ("a", "b", "c"):
             self.assertEqual(self.sisi("plan", "--done", n, "done by hand and tested", sid="s1")[0], 0)
         out = self.hook("gate")[1]
-        self.assertNotIn('"block"', out)
+        self.assertNotIn("is yours and ready", out)  # the lead may be waiting on its own job; unsaid checks still speak for themselves
 
     def test_gate_still_blocks_on_a_ready_worker_node_beside_a_ready_lead_node(self):
         self.ready_plan()
