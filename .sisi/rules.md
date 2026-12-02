@@ -22,3 +22,4 @@
 - sisi should occasionally automatically audit all the rules, especially the user rules, to see if any project-level rules snuck into there -- and the secondarily project rules to see if any are more broadly applicable to everything the user might work on even beyond that project. This should be a regular audit. The user never has to trigger this (or anything!) manually!!!! [owner 2026-12-01]
 - sisi's gates can't ever get in the way. They should be there to HELP. [owner 2026-11-25]
 - Move or rewrite stored data under one lock that every writer holds from read to commit; readers and session start never wait; read only bounded ordinary files, never links. [retro 2026-11-24]
+- In this repo, before merging any branch that adds lines to sisi/, run test_the_product_stays_small and the loaded-text budget check; they take seconds [retro 2026-12-02 p45]
