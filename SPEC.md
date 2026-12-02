@@ -519,8 +519,6 @@ Typical routing patterns include:
 
 The routing policy MUST be empirical and revisable. Cost alone is not enough: a cheaper model that creates substantial rework may be more expensive in total.
 
-The main agent is usually the most expensive model, so its own cost to specify a task counts: near-free models take exactly specified work and keep being tried on it; judgement goes to the strongest. The models table keeps one most-efficient model per provider and class, and the wheel spreads load by each plan's quota windows so no plan runs dry mid-work.
-
 ## 7.3 Model and execution cost
 
 The organization SHOULD account for all material costs, including input tokens, output tokens, cached input, model-specific pricing, tool calls, external services, infrastructure, retries, and abandoned work.
@@ -609,8 +607,6 @@ It SHOULD identify existing functionality, constraints, technical debt, and like
 The main agent selects the solution approach, defines acceptance and verification criteria, estimates risk and resources, and decomposes the work into coherent work units. It identifies dependencies, parallelizable tasks, shared resources, and integration responsibilities.
 
 Planning SHOULD be sufficient to avoid foreseeable rework but not so elaborate that planning dominates a small task.
-
-sisi records the plan as a dependency graph (`sisi plan`): nodes with class, needs, branch, files and check, and one join. Nodes that can run at once have disjoint files and their own worktrees. The PreToolUse hook denies a lead's delegation outside the plan, out of order, to a worker the wheel did not give, or without its own worktree (in the deny shape Claude Code, Codex and Qwen Code share); it never blocks a worker and lets the call through on any internal error. The end-of-turn gate sends the lead back while ready nodes are not dispatched.
 
 ## 9.4 Execution and orchestration
 

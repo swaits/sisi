@@ -110,6 +110,7 @@ def _faults(cwd, gate=False, free=None, sid=""):
 def tick(p):
     """Session start: remember where the work began; print this project's learned rules and what is due."""
     sid, cwd, worker, free = p["session_id"], p["cwd"] or os.getcwd(), p["subagent"], None
+    __import__("sisi.install", fromlist=["maybe_auto_update"]).maybe_auto_update()  # lazy: keeps importing this module free of install's heavier imports
     if sid:
         with store.session(sid) as s:
             _begin(s, cwd)

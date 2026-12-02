@@ -214,6 +214,59 @@ def _source():
     return ""
 
 
+SHA = r"[0-9a-f]{40}"
+
+
+def _head(root):
+    """The commit a release of this checkout is of: HEAD, with "-dirty" when the tree differs from it (a developer's
+    unpushed release is never auto-replaced), "" outside git."""
+    rc, sha = store.git(["rev-parse", "HEAD"], root)
+    return sha.strip() + ("-dirty" if store.git(["status", "--porcelain", "--", ":(top)", ":(top,exclude).sisi"], root)[1].strip() else "") if not rc and re.fullmatch(SHA, sha.strip()) else ""
+
+
+def _current_commit():
+    """The commit the release in use records (SOURCE line three), "" when it records none (an old release)."""
+    return (store.read(os.path.join(_current(), "SOURCE")).split("\n") + ["", "", ""])[2].strip()
+
+
+def _auto_log(result, old="", new=""):
+    try:
+        store.append(os.path.join(store.STATE, "auto-update.log"), "%s %s %s->%s" % (time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()), result, (old or "?")[:7], (new or "?")[:7]))
+    except OSError:
+        pass
+    return 0
+
+
+def _float(text, default):
+    try:
+        return float(text)
+    except (TypeError, ValueError):
+        return default
+
+
+def maybe_auto_update():
+    """Session start: print a pending updated-itself notice once, and when a check is due start `sisi update --auto`
+    fully detached. No network or git here, silent on any failure, and the new timestamp is written before starting."""
+    try:
+        path = os.path.join(store.STATE, "auto-update-notice")
+        try:
+            os.replace(path, taken := "%s.taken-%d" % (path, os.getpid()))  # claim it first: only one session start wins
+            new, _, old = store.read(taken).strip().partition(" ")
+            os.remove(taken)
+            new and print("sisi: updated itself to %s (was %s); `sisi rollback` goes back." % (new[:7], old[:7] if old else "unknown"))
+        except OSError:
+            pass
+        cfg, exe = store.config(), os.path.join(_current(), "bin", "sisi")
+        stamp = os.path.join(store.STATE, "auto-update-check")
+        if not cfg.get("auto_update") or not os.path.isfile(exe) or time.time() - _float(store.read(stamp).strip() or 0, 0) < _float(cfg.get("update_hours"), 24) * 3600:
+            return  # off, nothing installed to update yet, or not due (no stamp is spent before an install exists)
+        store.write(stamp, str(time.time()))
+        with open(os.path.join(store.STATE, "auto-update.log"), "ab") as log:
+            subprocess.Popen([sys.executable, "-B", exe, "update", "--auto"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, close_fds=True)
+    except Exception:
+        pass
+
+
 def _switch(dest):
     tmp = _current() + ".new"
     if os.path.lexists(tmp):
@@ -232,13 +285,14 @@ def release():
             return subprocess.run([sys.executable, os.path.join(src, "bin", "sisi"), "release"]).returncode
         print("sisi release: run it from the source checkout.")
         return 1
+    head = _head(store.ROOT)  # before the test run: it leaves __pycache__ behind, which is not a change to the product
     if subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-q"], cwd=store.ROOT).returncode:
         print("sisi release: the tests fail. Nothing was released.")
         return 1
     name = time.strftime("%Y%m%dT%H%M%S", time.gmtime()) + "%03dZ" % (time.time() % 1 * 1000)  # two in one second differ
     dest = os.path.join(folder, name)
     shutil.copytree(store.ROOT, dest, ignore=shutil.ignore_patterns(".git", ".agent-work", ".sisi", "__pycache__"))
-    store.write(os.path.join(dest, "SOURCE"), "%s\n%s\n" % (_source(), os.path.abspath(store.ROOT)))
+    store.write(os.path.join(dest, "SOURCE"), "%s\n%s\n%s\n" % (_source(), os.path.abspath(store.ROOT), head))
     _switch(dest)
     subprocess.run([os.path.join(dest, "bin", "sisi"), "rulebook"])
     for old in [o for o in sorted(os.listdir(folder)) if o != name][:-3]:  # never the one just put in use, even when the clock is behind
@@ -263,8 +317,12 @@ def rollback():
     return 0
 
 
-def update():
-    """Fetch the newest sisi from where the release in use came from, and release it. No checkout needed."""
+def update(auto=False):
+    """Fetch the newest sisi from where the release in use came from, and release it. No checkout needed.
+    With auto=True (the detached background job): silent, locked, and it skips anything but a straight
+    move forward along the remote's main branch."""
+    if auto:
+        return _auto_update()
     url = store.read(os.path.join(_current(), "SOURCE")).split("\n")[0].strip()
     if not url:
         print("sisi update: the release in use does not record where it came from. Run `sisi release` from a checkout that has a remote.")
@@ -275,6 +333,42 @@ def update():
             print("sisi update: could not fetch %s. Nothing was changed." % url)
             return 1
         return subprocess.run([sys.executable, os.path.join(src, "bin", "sisi"), "release"]).returncode
+
+
+def _auto_update():
+    """One background check: ls-remote, and only a known ancestor (or an unknown commit) moves forward through the
+    usual tested release. One log line per run, nothing to any terminal; always exits 0."""
+    with store.lock("auto-update", wait=False) as held:
+        if not held:
+            return 0
+        old, new = _current_commit(), ""
+        try:
+            url = str(store.config().get("update_url") or "").strip()
+            rc, out = store.git(["ls-remote", url, "refs/heads/main"], store.ROOT, timeout=60) if url else (1, "")
+            new = out.split()[0] if rc == 0 and out.split() else ""
+            if not re.fullmatch(SHA, new):
+                return _auto_log("failed ls-remote" if url else "skipped no update_url", old, new)
+            if old == new:
+                return _auto_log("current", old, new)
+            if old and not re.fullmatch(SHA, old):  # e.g. a "-dirty" developer release
+                return _auto_log("skipped local commit is not an ancestor (unrecorded changes)", old, new)
+            with tempfile.TemporaryDirectory(prefix="sisi-update-") as tmp:
+                src = os.path.join(tmp, "sisi")
+                if subprocess.run(["git", "clone", "-q", url, src], stdin=subprocess.DEVNULL, capture_output=True).returncode:
+                    return _auto_log("failed fetch", old, new)
+                head = store.git(["rev-parse", "HEAD"], src)[1].strip()
+                new = head if re.fullmatch(SHA, head) else new
+                if old and store.git(["merge-base", "--is-ancestor", old, new], src)[0] != 0:
+                    return _auto_log("skipped local commit is not an ancestor of remote main", old, new)
+                if subprocess.run([sys.executable, "-B", os.path.join(src, "bin", "sisi"), "release"], stdin=subprocess.DEVNULL, capture_output=True).returncode:
+                    return _auto_log("failed tests, nothing switched", old, new)
+            landed = _current_commit()
+            if landed and landed != old:
+                store.write(os.path.join(store.STATE, "auto-update-notice"), "%s %s\n" % (landed, old))
+                return _auto_log("updated", old, landed)
+            return _auto_log("failed release, nothing switched", old, new)
+        except Exception as e:  # a background job never breaks or talks to a session
+            return _auto_log("failed %r" % (e,), old, new)
 
 
 def _wired(h, d):
