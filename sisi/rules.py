@@ -617,8 +617,7 @@ def run(args, cwd=None):
         return 0
     if args[0] == "organize" and len(args) == 1:
         from . import plan
-        plan.issue("rules organize", cwd)
-        print(organize_brief(cwd))
+        plan.issue("rules organize", organize_brief(cwd), cwd)
         return 0
     if args[0] == "organize" and len(args) == 3 and args[1] == "--record":
         why = organize_record(args[2], cwd)

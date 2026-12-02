@@ -214,13 +214,68 @@ class Plan(unittest.TestCase):
         self.assertEqual(self.decision(self.agent("gamma", brief)), {})
         self.assertEqual(self.state().get("chores"), [])                 # spent
         self.assertEqual(self.sisi("pick", "hard", sid="s1")[0], 0)
-        self.denied(self.agent("gamma", brief), "was not printed by sisi in this session")
+        self.denied(self.agent("gamma", brief), "is not one sisi printed in this session")
+
+    def test_a_chore_line_must_carry_the_printed_brief(self):
+        self.table(TABLE)
+        self.hook("prompt", prompt="build it")
+        self.done()
+        brief = self.sisi("plan", "brief", sid="s1")[1]
+        self.assertEqual(self.sisi("pick", "hard", sid="s1")[0], 0)
+        self.denied(self.tool("Agent", tool_input={"model": "gamma", "description": "sisi chore: plan", "prompt": "Arbitrary unplanned work"}),
+                    "no plan is recorded")                                   # the longest field is the brief: no chore line in it
+        self.denied(self.tool("Agent", tool_input={"model": "gamma", "description": "x", "prompt": "sisi chore: plan\nArbitrary unplanned work"}),
+                    "is not one sisi printed in this session")
+        self.denied(self.agent("gamma", brief.replace("Goal:", "Goal: and also rewrite the installer")), "is not one sisi printed")
+        self.assertNotIn("permissionDecision", self.decision(self.agent("gamma", brief + "\nAlso: the lead's own note after it.")))
+
+    def test_the_longest_field_is_the_brief(self):
+        self.ready_plan()
+        self.pick("a")
+        self.denied(self.tool("Agent", tool_input={"model": "alpha", "isolation": "worktree", "description": self.pick_header("a"),
+                                                   "prompt": "Unrelated work that is not in the plan at all, described at length here."}), "first line must be")
+        self.assertNotIn("a", self.nodes())
+
+    def test_a_shell_worker_brief_carries_its_node_or_chore_on_any_line(self):
+        self.ready_plan()
+        self.table(test_core.WORKERS)
+        self.write(os.path.join(self.data, "config.json"), json.dumps({"core": {"shell_workers": True}}))
+        self.pick("a")
+        d = self.decision(self.tool("Bash", tool_input={"command": 'agy --print "\n%s"' % self.pick_header("a")}))
+        self.assertNotIn("permissionDecision", d)
+        self.assertEqual(self.nodes(), {"a": "running"})
+        brief = self.sisi("models", "research", sid="s1")[1]
+        self.assertEqual(self.sisi("pick", "routine", sid="s1")[0], 0)
+        self.assertNotIn("permissionDecision", self.decision(self.tool("Bash", tool_input={"command": 'agy --print "\n%s"' % brief})))
+        self.assertEqual(self.state()["chores"], [])
+
+    def test_fail_refuses_a_running_node(self):
+        self.ready_plan()
+        self.pick("a")
+        self.agent("alpha", self.pick_header("a"))
+        rc, out, _ = self.sisi("plan", "--fail", "a", "I think it went wrong", sid="s1")
+        self.assertEqual(rc, 1)
+        self.assertIn("only its worker's verdict", out)
+        self.assertEqual(self.nodes(), {"a": "running"})
+
+    def test_bad_needs_and_orphan_state_do_not_crash(self):
+        self.ready_plan()
+        path = os.path.join(self.tmp, "state", "core-sessions", "s1.json")
+        s = self.state()
+        s["plan"]["nodes"][2]["needs"] = ["a", 7, None, "b"]
+        s["plan"]["state"] = {"ghost": {"st": "running", "worker": "alpha", "since": 1.0}}
+        self.write(path, json.dumps(s))
+        rc, out, err = self.sisi("plan", sid="s1")
+        self.assertEqual((rc, err), (0, ""), out)
+        self.assertIn("ready: a, b", out)
+        self.assertEqual(self.sisi("pick", "--node", "a", sid="s1")[0], 0)
+        self.assertEqual(self.record(PLAN)[0], 0)
 
     def test_an_invented_chore_line_is_denied(self):
         self.table(TABLE)
         self.hook("prompt", prompt="build it")
         self.assertEqual(self.sisi("pick", "hard", sid="s1")[0], 0)
-        why = self.denied(self.agent("gamma", "sisi chore: anything\nDo it."), "`sisi chore: anything` was not printed by sisi")
+        why = self.denied(self.agent("gamma", "sisi chore: anything\nDo it."), "`sisi chore: anything` brief is not one sisi printed")
         self.assertIn("no done is recorded", why)
 
     def test_sisis_own_chore_briefs_carry_their_line_and_pass(self):

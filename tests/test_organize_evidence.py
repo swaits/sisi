@@ -121,7 +121,7 @@ class OrganizeEvidence(unittest.TestCase):
         self.assertLess(shape.index("## project"), shape.index("## drops"))
         self.assertLess(shape.index("## drops"), shape.index("## same problems"))
         self.assertLess(shape.index("## same problems"), shape.index("## flags"))
-        self.assertEqual(len(brief.split("=== The first list now")[0].splitlines()), 42)
+        self.assertEqual(len(brief.split("=== The first list now")[0].splitlines()), 43)
         proj_line = self.read(self.proj, ".sisi", "rules.md").splitlines()[0]
         ans = self.write(os.path.join(self.tmp, "ans.md"),
                          "## user\n## project\n- Kept project rule [retro 2026-11-26]\n"

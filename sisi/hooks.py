@@ -182,19 +182,19 @@ def watch(p):
             return 0
         shell = kind == "shell" and models.is_call(command)
         if kind == "delegate" or shell:
-            fields = [command] if shell else [v[:20000] for v in ti.values() if isinstance(v, str)][:20]  # the brief may be in any field
+            brief = command if shell else max((v[:64000] for v in ti.values() if isinstance(v, str)), key=len, default="")  # the longest text field is the brief
             target = ti.get("target") if isinstance(ti.get("target"), dict) else {}
             names = (ti.get("model"),) if tool == "agent" else (ti.get("model"), target.get("model"), ti.get("agent"))
             text = command if shell else next((n for n in names if n and isinstance(n, str)), "")
-            stop, soft, node, chore, probe = _outside(s, tool, ti, fields, text, shell, names, cfg)
+            stop, soft, node, chore, probe = _outside(s, tool, ti, brief, text, shell, names, cfg)
             # deny only a lead (it has had a request) whose call sisi can read; anything else is reminded, never stopped
-            if stop and cfg["enforce"] and s.get("prompts") and any(f.strip() for f in fields):
+            if stop and cfg["enforce"] and s.get("prompts") and brief.strip():
                 deny = stop + soft
             else:
                 notes += stop + soft
-                screen_brief_without_look(" ".join(fields)) and notes.append(NOLOOK)
+                screen_brief_without_look(brief) and notes.append(NOLOOK)
                 s.update(probe)  # the pick this delegation spent, if any
-                chore and s["chores"].remove(chore)
+                chore is None or s["chores"].pop(chore)
                 if node and probe.get("claimed"):
                     from . import plan
                     plan.start(s, node, *probe["claimed"])
@@ -217,13 +217,13 @@ def watch(p):
     return 0
 
 
-def _outside(s, tool, ti, fields, text, shell, names, cfg):
+def _outside(s, tool, ti, brief, text, shell, names, cfg):
     """(why it strays, reminder lines, the plan node it starts, the issued chore it spends, the state with its pick spent)."""
     from . import plan
     why, soft = [], []
-    stray, node, chore = plan.deny(s, fields)
+    stray, node, chore = plan.deny(s, brief, shell)
     shell and not cfg["shell_workers"] and why.append(NOSHELL)
-    s.get("done") or chore or why.append(NODONE)
+    s.get("done") or chore is not None or why.append(NODONE)
     stray and (cfg["enforce"] or plan.get(s)) and why.append(stray)  # as reminders, plan notes only once there is a plan
     probe = json.loads(json.dumps({k: s.get(k) for k in ("picked", "starts", "pending", "meta", "workers_since") if k in s}))
     table_text = store.read(models.table())

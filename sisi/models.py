@@ -512,7 +512,7 @@ def run(args, cwd=None):
         return 0
     if args == ["research"]:
         from . import plan
-        return plan.issue("models research", cwd) or print(research_brief()) or 0
+        return plan.issue("models research", research_brief(), cwd) or 0
     if len(args) == 3 and args[:2] == ["research", "--record"]:
         why = research_record(args[2])
         return (print("sisi models: %s. Nothing was changed." % why) or 1) if why else 0

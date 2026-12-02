@@ -3,7 +3,7 @@
 Each node says what it needs first, its own branch, the files it may change and its check; one join brings everything
 back. The hooks hold the lead to it: no delegation outside the plan or out of order, no turn ending while a node is
 ready and not started. The plan lives in the session state and closes with the piece of work."""
-import contextlib, fnmatch, re, time
+import contextlib, fnmatch, hashlib, re, time
 from . import store
 
 CLASSES = ("routine", "ordinary", "hard", "lead")
@@ -136,7 +136,10 @@ def get(s):
     ok = lambda n: isinstance(n, dict) and all(isinstance(n.get(k), t) for k, t in (("id", str), ("cls", str), ("needs", list), ("branch", str), ("files", list), ("check", str)))
     if not (isinstance(p, dict) and isinstance(p.get("nodes"), list) and p["nodes"] and all(map(ok, p["nodes"]))):
         return None
-    p["state"] = {k: v for k, v in p["state"].items() if isinstance(v, dict)} if isinstance(p.get("state"), dict) else {}
+    ids = {n["id"] for n in p["nodes"]}
+    for n in p["nodes"]:
+        n["needs"], n["files"] = [x for x in n["needs"] if x in ids], [x for x in n["files"] if isinstance(x, str)]
+    p["state"] = {k: v for k, v in p["state"].items() if isinstance(v, dict) and k in ids} if isinstance(p.get("state"), dict) else {}
     return p
 
 
@@ -178,11 +181,16 @@ def show(p):
     return out + ["ready: " + (", ".join(rd) or "none")]
 
 
-def issue(name, cwd=None):
-    """A chore brief sisi printed in this session: one delegation may carry its `sisi chore: NAME` line without done or a plan."""
+def _sum(text): return hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()
+
+
+def issue(name, text, cwd=None):
+    """Print a chore brief and record it in this session: one delegation whose brief starts with this exact text may go without done or a plan."""
+    text = text.strip()
     if sid := store.current_session(cwd):
         with store.session(sid) as s:
-            s["chores"] = ((s["chores"] if isinstance(s.get("chores"), list) else []) + [name])[-10:]
+            s["chores"] = (s["chores"] if isinstance(s.get("chores"), list) else [])[-9:] + [[name, _sum(text), len(text)]]
+    print(text)
 
 
 def run(args, cwd=None):
@@ -194,9 +202,8 @@ def run(args, cwd=None):
                 d = s.get("done") or {}
         if not d:
             return print('sisi plan: record done first (`sisi done --goal ... --check ... --next ...`); the planning brief is built from it.') or 1
-        issue("plan", cwd)
-        return print(BRIEF % {"goal": d["goal"], "next": d["next"], "record": "sisi's " + record_line(),
-                              "checks": "\n".join("  %d. %s" % (i, c["text"]) for i, c in enumerate(d["checks"], 1))}) or 0
+        return issue("plan", BRIEF % {"goal": d["goal"], "next": d["next"], "record": "sisi's " + record_line(),
+                                      "checks": "\n".join("  %d. %s" % (i, c["text"]) for i, c in enumerate(d["checks"], 1))}, cwd) or 0
     if len(args) == 2 and args[0] == "--record":
         nodes, why = parse(store.read(args[1]))
         why = why or check(nodes) or ("" if sid else "no session; run this from the agent's session")
@@ -223,8 +230,8 @@ def run(args, cwd=None):
         with store.session(sid) as s:
             p = get(s)
             n = node(p, args[1]) if p else None
-            why = ("no node %r in the plan" % args[1] if not n else "node %s is running: its worker's verdict closes it (`sisi judge WORKER good|bad \"<why>\"`)" % args[1]
-                   if args[0] == "--done" and st(p, args[1]) == "running" else "")
+            why = ("no node %r in the plan" % args[1] if not n else "node %s is running: only its worker's verdict closes or reopens it (`sisi judge WORKER good|bad \"<why>\"`)" % args[1]
+                   if st(p, args[1]) == "running" else "")
             if why:
                 return print("sisi plan: %s." % why) or 1
             p["state"][args[1]] = {"st": "done", "evidence": store.clean(args[2])} if args[0] == "--done" else {"st": "failed", "why": store.clean(args[2])}
@@ -280,23 +287,30 @@ def judged(s, worker, t, verdict):
         p["state"][hit] = {"st": "done", "evidence": "judged good"} if verdict == "good" else {"st": "failed", "why": "judged " + verdict}
 
 
-def first(fields, rx):
-    """The match of `rx` on the first non-empty line of any of these texts, else None."""
-    return next((m for f in fields if (line := next((l for l in f.splitlines() if l.strip()), "")) and (m := rx.match(line.strip()))), None)
+def starts(brief, shell):
+    """Where the brief's lines may begin: its first non-empty line, or for a shell command any line (its first is the launcher)."""
+    out, at = [], 0
+    for line in brief.splitlines(True):
+        line.strip() and out.append(at + len(line) - len(line.lstrip()))
+        at += len(line)
+    return out if shell else out[:1]
 
 
-def deny(s, fields):
-    """(why this delegation strays from the plan or "", the plan node it starts, the issued chore it spends)."""
-    p, c = get(s), first(fields, CHORE_LINE)
-    if c and c.group(1) in (s.get("chores") if isinstance(s.get("chores"), list) else []):
-        return "", None, c.group(1)
+def deny(s, brief, shell=False):
+    """(why this delegation strays from the plan or "", the plan node it starts, the index of the issued chore it spends)."""
+    p, at = get(s), starts(brief, shell)
+    line = lambda rx: next((m for i in at if (m := rx.match(brief[i:].split("\n", 1)[0].strip()))), None)
+    chores, c = (s["chores"] if isinstance(s.get("chores"), list) else []), line(CHORE_LINE)
     if c:
-        return ("sisi: `sisi chore: %s` was not printed by sisi in this session; print that chore's brief again (`sisi plan brief`, "
-                "`sisi models research` or `sisi rules organize`) and send it as printed." % c.group(1)), None, None
+        hit = next((k for k, x in enumerate(chores) if isinstance(x, list) and len(x) == 3 and x[0] == c.group(1) and type(x[2]) is int
+                    and any(_sum(brief[i:i + x[2]]) == x[1] for i in at)), None)
+        return ("", None, hit) if hit is not None else ((
+            "sisi: this `sisi chore: %s` brief is not one sisi printed in this session: print the chore's brief again (`sisi plan brief`, "
+            "`sisi models research` or `sisi rules organize`) and send it unchanged at the top of the brief." % c.group(1)), None, None)
     if not p:
         return ("sisi: no plan is recorded. Before handing out work, plan it: `sisi plan brief` prints the brief for a hard planning worker "
                 "(it carries its `sisi chore: plan` line), then `sisi plan --record FILE`."), None, None
-    m = first(fields, NODE_LINE)
+    m = line(NODE_LINE)
     i = m.group(1).lower() if m else None
     n = node(p, i) if i else None
     why = ("sisi: the brief's first line must be `sisi node: ID`: pick with `sisi pick --node ID` and paste the header it prints at the top. Ready: %s." % (", ".join(ready(p)) or "none") if not m
