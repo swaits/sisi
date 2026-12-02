@@ -7,30 +7,38 @@ from . import rules, store
 
 ASK_FRESH = ("which providers and models from the shipped baseline table below are usable on this machine, how to call each, and what each costs here; map them to whatever providers this user has",
              "Reuse the shipped baseline table below for class (`use for`), baseline score, benchmarks, list price, and public good-at/bad-at — do not re-research them online. Combine them with our own judged record below, which outranks a benchmark.",
-             "Order rows within each class by baseline score descending (the picker's row weighting uses row order); break ties or unranked models by cheapest capable first.")
+             "Use the baseline score to decide which models truly perform at a class; then choose and order by efficiency (step 3).")
 ASK_STALE = ("which AI models this machine can delegate work to, what each is good at and what it costs",
              "What each is good at. Use current public software-engineering benchmarks and the maker's own description (search the web), then our own record below, which outranks a benchmark.",
-             "Only the newest version of each model belongs in the table. A smaller or faster variant is a different model.")
+             "Only the newest version of each model belongs in the table. A smaller or faster variant is a different model. Then choose and order by efficiency (step 3).")
 EXTRA_SHARED = ("\nThen a second, separately marked section starting on its own line with `=== Shared models ===`, followed by `researched YYYY-MM-DD` on its first line and a baseline ranking table "
                 "(`| model | maker | class | score | released | list price | benchmarks | good at, bad at |`) with one row per model (keyed by model id, never provider route), sorted by class then score descending, "
                 "holding only shared public facts (no plans, allowances, availability, judged records, or personal notes).\n")
 
-RESEARCH = """You are a worker. Do this task yourself; do not delegate it further.
+RESEARCH = """sisi chore: models research
+You are a worker. Do this task yourself; do not delegate it further.
 
 Find out %(intro)s, and write the personal table an engineering lead will route by.
 
-1. What is there. Look for AI coding command-line tools on PATH and run each one's own model listing. Add the
-   models the host offers its own subagents. Do not log in, change a setting or run a paid task.
+1. What is there: every provider (the account or plan a call draws its allowance or bill from) the host's delegation
+   tool can start, and each one every AI coding tool on PATH routes to (run its auth/provider list and model list; a
+   second plan behind one tool is a separate provider). Do not log in, change a setting or run a paid task.
 2. %(step2)s
-3. What it costs here: free, a flat plan with an allowance, or paid per use, and anything that limits it.
+3. Efficiency: how much work at its class one unit of this person's allowance or money buys. The `efficiency` cell
+   quotes the provider's own published allowance or price for that model with the plan/pricing page URL (or
+   "measured: ..." from our record), and its quota windows exactly as `5h: N req; week: N req; month: N req` (`req`
+   only when N counts requests; else name the unit). sisi spreads delegations by these so no plan runs dry early.
+   Among models that truly perform at a class, keep the one whose allowance goes furthest (flat plan: most requests
+   per window; per use: lowest cost per benchmark task): at most one row per provider per class; drop the rest.
+   Notes hold `usage: <the read-only command or page that shows current usage>` where one exists.
 4. %(step4)s
-5. What the person has said, below, stands exactly: their limits and preferences are not yours to change.
+5. What the person has said, below, stands exactly and outranks all of this: it is not yours to change.
 
 List only workers the host's delegation tool can actually start: check the host's own list of enabled providers.
-Answer with exactly this and nothing else. First a markdown table of at most 40 rows, the cheapest capable
-worker first within each level (or ordered by baseline score descending when reusing the baseline), with these columns:
-| worker | maker | how to call it | use for | cost | good at, bad at | notes |
-"maker" is the company or lab that trained the model, lower case, one word. "use for" is exactly one of: routine,
+Answer with exactly this and nothing else. First a markdown table of at most 40 rows, at most one row per provider
+per class, ordered within each class most efficient first (the wheel weights by row order), with these columns:
+| worker | provider | maker | how to call it | use for | cost | efficiency | good at, bad at | notes |
+"provider" names the account or plan as the person knows it. "maker" is the company or lab that trained the model, lower case, one word. "use for" is exactly one of: routine,
 ordinary, hard. It is the model's capability class, not a list of tasks it could do. Routine is the small, fast,
 cheap tier (the level of a maker's smallest current model); ordinary is the mid tier (a maker's main everyday
 model); hard is the top tier (a maker's strongest model). Place each model by comparing it with its peers from
@@ -55,8 +63,8 @@ Then one line starting "Fallback order:" that says who takes over when a worker 
 === How delegations went here, newest last ===
 %(outcomes)s
 """
-ASK = ("In the background, give the output of `sisi models research` to a research worker and record its "
-       "answer with `sisi models research --record FILE`.")
+ASK = ("In the background, give the output of `sisi models research` to a hard-class worker that can search the web "
+       "(`sisi pick hard`: choosing models well pays for itself) and record its answer with `sisi models research --record FILE`.")
 
 
 def table(): return store.data("models.md")
@@ -104,7 +112,7 @@ def stale(mark=None):
     return ("sisi: a delegation named `%s`, which the models table does not list. " % who + ASK) if who and not known(store.read(table()), who) else ""
 
 
-KEYS = ("worker", "how", "use", "cost", "good", "notes", "maker")  # a column is known by its header's first word
+KEYS = ("worker", "how", "use", "cost", "good", "notes", "maker", "provider", "efficiency")  # a column is known by its header's first word
 LAUNCHERS = {"python", "python3", "bash", "sh", "zsh", "cd", "env", "npx", "npm", "node", "uv", "uvx", "make", "ssh",
              "git", "docker", "sudo"}
 
@@ -255,10 +263,46 @@ def qualities():
     return {w: (sum(v[-10:]) + 1) / (len(v[-10:]) + 1) for w, v in out.items()}
 
 
-def choose(text, cls, skip=(), review=None, rand=None, speed=None, gone=None, now=None, quality=None):
+WINDOWS, FLOOR = {"5h": 5 * 3600, "week": 7 * 86400, "month": 30 * 86400}, 0.05
+pkey = lambda provider: " ".join(str(provider).lower().split())
+
+
+def budgets(cell):
+    """{window: N} from `5h: N req; week: N req; month: N req` in a cell; only counts of requests, which a delegation is counted as."""
+    return {w: int(n.replace(",", "")) for w, n in re.findall(
+        r"\b(5h|week|month)\s*:\s*(\d[\d,]*)\s*(?:req|requests|prompts|messages|calls|delegations)\b", cell.lower()) if int(n.replace(",", ""))}
+
+
+def plan_use(text, cwd=None, now=None):
+    """{provider: {window: share used}} by sisi's own delegations: each started in the window spends 1/N of its plan's
+    window, N the allowance its row gives (outcomes.jsonl, plus the current session's open jobs)."""
+    now, by, times, sid = now or time.time(), {short(r[0]): r for r in rows(text) if r[7]}, [], store.current_session(cwd)
+    try: starts = json.loads(store.read(store._session_path(sid)) or "{}").get("starts") if sid else None
+    except (ValueError, AttributeError): starts = None
+    for o in store.records("outcomes.jsonl"):
+        try:
+            w = o["model"] if isinstance(o.get("model"), str) and o["model"] else o["worker"]
+            times.append((short(w), time.mktime(time.strptime(o.get("started") or o["ts"], "%Y-%m-%dT%H:%M:%S"))))
+        except (KeyError, TypeError, ValueError, AttributeError): pass  # a damaged line spends nothing
+    for w, v in (starts.items() if isinstance(starts, dict) else ()):
+        times += [(short(w), t) for t in (v if isinstance(v, list) else ()) if type(t) in (int, float)]
+    out = {}
+    [out.setdefault(pkey(r[7]), {}).update(dict.fromkeys(budgets(r[3] + " " + r[8]), 0.0)) for r in by.values()]
+    for w, t in times:
+        if (r := by.get(w)) and t <= now:
+            for win, n in budgets(r[3] + " " + r[8]).items():
+                if now - t < WINDOWS[win]: out[pkey(r[7])][win] += 1.0 / n
+    return {p: u for p, u in out.items() if u}
+
+
+def shares(use): return {p: max(FLOOR, min(1 - x for x in u.values())) for p, u in use.items()}
+
+
+def choose(text, cls, skip=(), review=None, rand=None, speed=None, gone=None, now=None, quality=None, share=None):
     """One worker of this class, by a wheel weighted by table order (the first of n has weight n, the last 1)
     times its speed: the fastest candidate's median minutes over its own, cubed, at least 0.02 (1 with no timed jobs),
-    times its quality factor over its last 10 good/bad outcomes ((good+1)/(n+1), so no bad runs keeps weight 1).
+    times its quality factor over its last 10 good/bad outcomes ((good+1)/(n+1), so no bad runs keeps weight 1),
+    times its provider's share of plan left (`share`, from `shares`: at least FLOOR), so no plan runs dry early.
     A worker last said out less than OUT seconds ago (`gone`, from `outs`) is not on the wheel."""
     table_rows, gone, now = rows(text), gone or {}, now or time.time()
     bad = next((maker(r) for r in table_rows if short(r[0]) == short(review)), None) if review else None
@@ -270,7 +314,7 @@ def choose(text, cls, skip=(), review=None, rand=None, speed=None, gone=None, no
     med = {short(r[0]): median(speed[short(r[0])]) for r in left if (speed or {}).get(short(r[0]))}
     fast, qual = min(med.values(), default=1), quality or {}
     weights = [w * (max(0.02, (fast / med[short(r[0])]) ** 3) if short(r[0]) in med else 1)
-               * max(1 / 11, qual.get(short(r[0]), 1)) for w, r in zip(range(len(left), 0, -1), left)]
+               * max(1 / 11, qual.get(short(r[0]), 1)) * (share or {}).get(pkey(r[7]), 1) for w, r in zip(range(len(left), 0, -1), left)]
     x = rand() * sum(weights)
     for weight, r in zip(weights, left):
         if (x := x - weight) < 0: return r
@@ -299,7 +343,7 @@ def pick(args, cwd=None, rand=None):
         print("sisi pick: %r is not a worker in the models table; --review-of names the worker whose work is reviewed." % review)
         return 1
     speed, gone, qual, now = speeds(), away(), qualities(), time.time()
-    r = choose(text, cls, skip, review, rand, speed=speed, gone=gone, now=now, quality=qual)
+    r = choose(text, cls, skip, review, rand, speed=speed, gone=gone, now=now, quality=qual, share=shares(plan_use(text, cwd, now)))
     if not r:
         bad = next((maker(x) for x in rows(text) if short(x[0]) == short(review)), None)
         again = {"routine": " Choose again from ordinary.", "ordinary": " Choose again from hard."}.get(cls, "")
@@ -353,7 +397,14 @@ def research_record(answer_file):
     lines = [l for l in text.splitlines() if l.startswith("|")]
     if "| worker" not in text.lower() or "fallback order:" not in text.lower() or len(lines) < 3:
         return "the answer needs the table (a `| worker |` header and at least one row) and a `Fallback order:` line"
+    seen = {}
     for r in rows(text):
+        if not r[7] or not r[8]:
+            return "each row needs its %s: | %s |" % ("provider (a `provider` column: the account or plan the call draws on)" if not r[7] else "efficiency (the published allowance or price, with its URL, or \"measured: ...\")", " | ".join(r[:6]))
+        key = (pkey(r[7]), r[2].strip().lower())
+        if key in seen:
+            return "keep at most one row per provider per class, the most efficient: %s and %s are both %s at %s" % (seen[key], r[0], r[2].strip(), r[7])
+        seen[key] = r[0]
         if len(re.findall(r"routine|ordinary|hard", r[2].lower())) != 1:
             return "each row's \"use for\" must name exactly one of routine, ordinary or hard: | %s |" % " | ".join(r[:6])
         if re.search(r"\bout (?:until|till)\b", " ".join(r), re.I):  # what the wheel would read as a legacy note
@@ -445,6 +496,9 @@ def run(args, cwd=None):
             gone, now, listed = away(), time.time(), {short(r[0]) for r in rows(text)}
             if sitting := sorted((t, w) for w, (t, _) in gone.items() if w in listed and now - t < OUT):
                 print("\nOff the wheel now:\n" + "\n".join("%s: %s" % (w, SINCE % (clock(t), clock(t + OUT))) for t, w in sitting))
+            if use := plan_use(text, cwd, now):
+                print("\nPlan use by sisi's own delegations (an estimate; the plan's own usage page is exact):\n" + "\n".join(
+                    "%s: %s" % (p, ", ".join("%s %d%%" % (w, round(100 * x)) for w, x in u.items())) for p, u in sorted(use.items())))
             if recent := outcomes(15): print("\nHow recent delegations went:\n" + "\n".join(recent))
             if stale(): print("\n" + stale())
         return 0
