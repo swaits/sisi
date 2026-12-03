@@ -30,6 +30,8 @@ Delegation
   sisi models                      the workers you have: what each is good at and what it costs
   sisi models research [--record FILE]
                                    the brief for a research worker to rebuild that table; record its answer
+  sisi models offered [--record FILE]
+                                   save the host's raw model list (stdin); record the worker's table of those models
   sisi plan brief | --record FILE  the brief for a planning worker; record its graph (| node | class | needs | branch
                                    | files | check | why |) before handing out any work; `sisi plan` shows each node
   sisi plan --done ID EVIDENCE | --fail ID WHY

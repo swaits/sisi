@@ -226,7 +226,7 @@ def _outside(s, tool, ti, brief, text, shell, names, cfg):
     s.get("done") or chore is not None or why.append(NODONE)
     stray and (cfg["enforce"] or plan.get(s)) and why.append(stray)  # as reminders, plan notes only once there is a plan
     probe = json.loads(json.dumps({k: s.get(k) for k in ("picked", "starts", "pending", "meta", "workers_since") if k in s}))
-    table_text = store.read(models.table())
+    table_text = store.read(models.table()) + models.wheel()[0]
     if tool != "workflow" and not models.claim(probe, text, not shell and bool(names[0]), node):
         known = models.known(table_text, text)
         if models.usable(table_text):  # with no usable table there is nothing to pick from: `sisi models` says to research it
