@@ -194,7 +194,10 @@ def watch(p):
                 notes += stop + soft
                 screen_brief_without_look(brief) and notes.append(NOLOOK)
                 s.update(probe)  # the pick this delegation spent, if any
-                chore is None or s["chores"].pop(chore)
+                cid = s["chores"].pop(chore)[3] if chore is not None else None
+                if (c := probe.get("claimed")) and cid:
+                    k, m = "%s %r" % c, s.get("meta") if isinstance(s.get("meta"), dict) else {}
+                    s["meta"] = {**m, k: {**(m.get(k) if isinstance(m.get(k), dict) else {}), "chore": cid}}
                 if node and probe.get("claimed"):
                     from . import plan
                     plan.start(s, node, *probe["claimed"])
@@ -247,25 +250,20 @@ def _outside(s, tool, ti, brief, text, shell, names, cfg):
 def direct(args, cwd=None):
     """`sisi direct "<reason>"`: the lead says why doing more itself costs less than delegating it."""
     reason, sid, cfg = " ".join(" ".join(args).split()), store.current_session(cwd), store.config()
-    if len(reason.split()) < 4 or not sid:
-        print('usage: sisi direct "<why doing this yourself costs less than briefing a worker>"')
-        return 1
+    if len(reason.split()) < 4 or not sid: return print('usage: sisi direct "<why doing this yourself costs less than briefing a worker>"') or 1
     with store.session(sid) as s:
         s["extra"] = s.get("extra", 0) + cfg["direct_extension"]
         s.setdefault("reasons_since", []).append(reason[:200])
-    print("%d more direct calls this turn. The reason goes into the retro." % cfg["direct_extension"])
-    return 0
+    return print("%d more direct calls this turn. The reason goes into the retro." % cfg["direct_extension"]) or 0
 
 
 def gate(p, for_subagent=False):
     """End of turn: when the lead changed things and has not held the retro, send it back to hold it."""
     sid, cwd = p["session_id"], p["cwd"] or os.getcwd()
-    if for_subagent or not sid or p["subagent"] or not store.config()["gate"]:
-        return 0
+    if for_subagent or not sid or p["subagent"] or not store.config()["gate"]: return 0
     with store.session(sid) as s:
         _begin(s, cwd)
-        if s.get("worker"):
-            return 0
+        if s.get("worker"): return 0
         models.sync_late(s, cwd, sid)
         open_f, starts = _faults(cwd, True, None, sid), s["starts"] if isinstance(s.get("starts"), dict) else {}
         seen = [x for x in (s["reminded"] if isinstance(s.get("reminded"), list) else [])
@@ -295,5 +293,7 @@ def gate(p, for_subagent=False):
             return 0
         s["blocks"] = s.get("blocks", 0) + 1
         demand and s.setdefault("retro_demanded", time.time())
+        if unjudged := models.unjudged(s):
+            reason += "\nsisi: unjudged jobs: " + ", ".join(unjudged)
     print(json.dumps({"decision": "block", "reason": say(reason)}))
     return 0
