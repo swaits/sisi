@@ -236,6 +236,30 @@ def overdue(s):
     return list(by_w.items())
 
 
+def _job_info(s, w, t):
+    """(tag, flag, hhmm) for the open job of worker w started at t: tag is `node X`, `chore Y` or empty."""
+    meta = s["meta"] if isinstance(s.get("meta"), dict) else {}
+    m = meta.get("%s %r" % (w, t))
+    m = m if isinstance(m, dict) else {}
+    nid = m.get("node") or next((k for k, v in ((s.get("plan") or {}).get("state") or {}).items()
+                                 if isinstance(v, dict) and v.get("st") == "running" and v.get("worker") == w and v.get("since") == t), None)
+    cid, hhmm = m.get("chore"), time.strftime("%H:%M", time.localtime(t))
+    if nid: return "node %s" % nid, "--node %s" % nid, hhmm
+    if cid: return "chore %s" % cid, "--chore %s" % cid, hhmm
+    return "", "", hhmm
+
+
+def unjudged(s):
+    """['WORKER (node X | chore Y, started HH:MM)', ...] for the open jobs in `s["starts"]`, oldest first."""
+    starts, jobs = s.get("starts") if isinstance(s.get("starts"), dict) else {}, []
+    for w, v in starts.items():
+        for t in (v if isinstance(v, list) else ()):
+            if type(t) in (int, float) and math.isfinite(t):
+                tag, _, hhmm = _job_info(s, w, t)
+                jobs.append((t, "%s (%sstarted %s)" % (w, tag + ", " if tag else "", hhmm)))
+    return [text for _, text in sorted(jobs)]
+
+
 def waiting(s):
     """A delegation of this piece of work is open: started and not yet judged."""
     return isinstance(s.get("starts"), dict) and any(isinstance(v, list) and v for v in s["starts"].values())
@@ -476,10 +500,11 @@ def sync_late(s, cwd, sid, add=True):
 
 
 def judge(args, cwd=None):
-    """`sisi judge WORKER good|bad|out "<why>" [--minutes N] [--newest] [--node ID] | extend MINUTES "<why>" [--newest] [--node ID]`.
-    Without --node a verdict closes the worker's oldest open job (--newest: its newest); with --node, the job that runs that plan node."""
+    """`sisi judge WORKER good|bad|out "<why>" [--minutes N] [--newest] [--node ID | --chore ID] | extend MINUTES "<why>" [--newest] [--node ID | --chore ID]`.
+    Without --node/--chore a verdict closes the worker's oldest open job (--newest: its newest); with --node, the job that runs that
+    plan node; with --chore, the job started under that chore id."""
     from . import retro  # not at the top: hooks import this module and must stay quick
-    args, newest, minutes, note, node = [a for a in args if a != "--newest"], "--newest" in args, None, "", None
+    args, newest, minutes, note, node, chore, warn = [a for a in args if a != "--newest"], "--newest" in args, None, "", None, None, ""
     if "--minutes" in args:
         i = args.index("--minutes")
         v, args = (args[i + 1:i + 2] or [""])[0], args[:i] + args[i + 2:]
@@ -487,10 +512,13 @@ def judge(args, cwd=None):
     if "--node" in args:  # the plan node whose job is judged: one worker may run several
         i = args.index("--node")
         node, args = (args[i + 1:i + 2] or [""])[0], args[:i] + args[i + 2:]
+    if "--chore" in args:  # the chore whose job is judged
+        i = args.index("--chore")
+        chore, args = (args[i + 1:i + 2] or [""])[0].lower(), args[:i] + args[i + 2:]
     ext = len(args) == 4 and args[1] == "extend" and minutes is None and re.fullmatch(r"[1-9]\d{0,3}|10000", args[2])
     if not args or not args[0].strip() or not (ext or (len(args) == 3 and args[1] in ("good", "bad", "out") and minutes != 0)) or len(args[-1].split()) < 3 \
-            or (node is not None and not re.fullmatch(r"[a-z0-9-]{1,30}", node)):
-        print('usage: sisi judge WORKER good|bad|out "<what it did well or badly, or the provider\'s message when it hit a limit, in a sentence>" [--minutes N] [--newest] [--node ID] | extend MINUTES "<reason, 3+ words>" [--newest] [--node ID]')
+            or (node is not None and not re.fullmatch(r"[a-z0-9-]{1,30}", node)) or chore == "" or (node is not None and chore is not None):
+        print('usage: sisi judge WORKER good|bad|out "<what it did well or badly, or the provider\'s message when it hit a limit, in a sentence>" [--minutes N] [--newest] [--node ID | --chore ID] | extend MINUTES "<reason, 3+ words>" [--newest] [--node ID | --chore ID]')
         return 1
     wrows = rows(wheel()[0])  # a worker's wheel row wins over its table row (the list is the truth), and is counted once
     trows = wrows + [r for r in rows(store.read(table())) if short(r[0]) not in {short(x[0]) for x in wrows}]
@@ -516,6 +544,14 @@ def judge(args, cwd=None):
                     return print("sisi judge: node %s is not a job %s is running here, so --node names nothing. Nothing was changed." % (node, wkey)) or 1
                 cand = v["since"] if type(v.get("since")) in (int, float) and v["since"] in open_ else None
                 not ext and cand is not None and open_.remove(cand)
+            elif chore is not None:  # --chore: the job started under this chore id
+                meta = s["meta"] if isinstance(s.get("meta"), dict) else {}
+                cand = next((t for t in open_ if isinstance(m := meta.get("%s %r" % (wkey, t)), dict) and m.get("chore") == chore), None)
+                if cand is None:
+                    infos = [_job_info(s, wkey, t) for t in open_ if type(t) in (int, float) and math.isfinite(t)]
+                    jobs = ["%s (started %s)" % (tag, hhmm) if tag else "started %s" % hhmm for tag, _, hhmm in infos]
+                    return print("sisi judge: chore %s is not an open job for %s (open: %s). Nothing was changed." % (chore, wkey, ", ".join(jobs) or "none")) or 1
+                if not ext: open_.remove(cand)
             else:
                 cand = (open_.pop(-1 if newest else 0) if not ext else open_[-1 if newest else 0]) if open_ else None
                 if ext and not newest:  # the job that is late, not just the oldest open one
@@ -527,6 +563,13 @@ def judge(args, cwd=None):
                 m[k], s["meta"] = {**(m[k] if isinstance(m.get(k), dict) else {}), "limit": lim, "extended": now, "reason": retro.clean(args[3])}, m
                 isinstance(s.get("reminded"), list) and s.__setitem__("reminded", [x for x in s["reminded"] if x != [wkey, cand]])
                 return sync_late(s, cwd, sid, False) or print("extended %s limit to %d min." % (wkey, lim)) or 0
+            if ok_t and node is None and chore is None and open_:  # no target named: say which job closed when it could have been another
+                tag, flag, hhmm = _job_info(s, wkey, cand)
+                others = [_job_info(s, wkey, t) for t in open_ if type(t) in (int, float) and math.isfinite(t)]
+                if flag or any(f for _, f, _ in others):
+                    closed = "%s (started %s)" % (tag, hhmm) if tag else "started %s" % hhmm
+                    left = ", ".join("%s (started %s, %s)" % (k, h, f) if f else "started %s" % h for k, f, h in others)
+                    warn = "closed %s; still open: %s" % (closed, left)
             isinstance(s.get("meta"), dict) and s["meta"].pop("%s %r" % (wkey, cand), None)
             if node is not None: s["plan"]["state"][node] = {"st": "done", "evidence": "judged good"} if args[1] == "good" else {"st": "failed", "why": "judged " + args[1]}  # as plan.judged moves the node its job started
             elif s.get("plan"): from . import plan; plan.judged(s, wkey, cand, args[1])
@@ -535,7 +578,7 @@ def judge(args, cwd=None):
                 minutes = minutes or max(1, int((now - began) / 60))
                 note = " (job started %s, %d more open for this worker)" % (time.strftime("%H:%M", time.localtime(began)), len(open_))
             sync_late(s, cwd, sid, False)
-    elif ext or node is not None: return print("sisi judge: no open job for %s." % args[0]) or 1
+    elif ext or node is not None or chore is not None: return print("sisi judge: no open job for %s." % args[0]) or 1
     iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t))
     rec = {"ts": iso(now), "ended": iso(now), "worker": args[0], "model": model, "verdict": args[1],
            "why": retro.clean(args[2]), "project": os.path.basename(store.project_root(cwd)),
@@ -547,6 +590,7 @@ def judge(args, cwd=None):
     store.append(log, json.dumps(rec, sort_keys=True))
     ok = store.commit("delegation judged", log)
     print("%s%s" % ("recorded: %d min%s." % (minutes, note) if minutes else "recorded, not timed.", "" if ok else " (store commit failed)"))
+    if warn: print(warn)
     return 0
 
 

@@ -194,7 +194,10 @@ def watch(p):
                 notes += stop + soft
                 screen_brief_without_look(brief) and notes.append(NOLOOK)
                 s.update(probe)  # the pick this delegation spent, if any
-                chore is None or s["chores"].pop(chore)
+                cid = s["chores"].pop(chore)[3] if chore is not None else None
+                if (c := probe.get("claimed")) and cid:
+                    k, m = "%s %r" % c, s.get("meta") if isinstance(s.get("meta"), dict) else {}
+                    s["meta"] = {**m, k: {**(m.get(k) if isinstance(m.get(k), dict) else {}), "chore": cid}}
                 if node and probe.get("claimed"):
                     from . import plan
                     plan.start(s, node, *probe["claimed"])
@@ -295,5 +298,7 @@ def gate(p, for_subagent=False):
             return 0
         s["blocks"] = s.get("blocks", 0) + 1
         demand and s.setdefault("retro_demanded", time.time())
+        if unjudged := models.unjudged(s):
+            reason += "\nsisi: unjudged jobs: " + ", ".join(unjudged)
     print(json.dumps({"decision": "block", "reason": say(reason)}))
     return 0
