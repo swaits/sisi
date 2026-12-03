@@ -74,8 +74,8 @@ class (routine, ordinary, hard) by total cost: your cost to specify it, the work
 redo. Near-free routine models take anything specified exactly (files, change, a check that decides) and
 keep being tried on such work; judgement and design go to hard, because a cheap job redone is waste. Plan
 before any handoff: `sisi plan brief` goes to a hard worker, and `sisi plan --record FILE` keeps the
-dependency graph: nodes with class, needs, branch, files and check, and one join that brings them back.
-Nodes that can run together get their own worktrees and disjoint files. For each ready node `sisi pick
+graph: many small exact nodes (class, needs, branch, files, quick check); joins merge and run slow checks.
+Nodes that run together get their own worktrees and disjoint files. For each ready node `sisi pick
 --node ID` spins the wheel over that class and gives a worker and a header for the brief; dispatch every
 ready node in one message. sisi refuses a handoff outside the plan, out of order or to a worker it did not
 give you. The wheel keeps one most-efficient model per provider and class and spreads load so no plan's

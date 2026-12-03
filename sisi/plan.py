@@ -35,9 +35,10 @@ Answer with exactly one markdown table and nothing else:
   time must have disjoint files.
 - check: how its result is proven, a check that can fail.
 - why: a few words on the class choice, e.g. "exact spec, test decides" or "design judgement, redo costly".
-Shape: maximize parallelism (as many nodes in each wave as the work allows); the smallest piece that can be released
-on its own comes first; reviews are nodes of their own (a review needs the node it reviews); exactly one final node,
-the join, needs everything and brings it back together.
+Shape: maximize parallelism: prefer many small nodes, each specified so exactly that a near-free model does it well
+and fast, to a few complex ones. A small node's check is the quick test of its own change; slow checks (the full
+suite) wait for a join node downstream that merges its needs, runs them once and fixes what broke. The smallest
+releasable piece comes first; a review is a node that needs the node it reviews; one final join needs everything.
 Class by total cost: the lead's cost to write a fully specified brief, plus the worker's cost, plus the expected
 redo. A cheap model's bad job that must be redone is waste; so is a top model on a mechanical job; so is the lead
 spending its own quota on meta work. The lead is almost always the most expensive model, so reading, searching and
@@ -275,7 +276,7 @@ def for_pick(args, cwd=None):
 def header(p, i):
     return "\n".join(["paste at the top of the brief (its first line):", "sisi node: " + i, "branch: %s (its own worktree and build folder)" % (n := node(p, i))["branch"],
                       "may change: " + (", ".join(n["files"]) or "nothing"), "check: " + n["check"],
-                      "needs done: " + (", ".join("%s (%s)" % (x, p["state"].get(x, {}).get("evidence", "")) for x in n["needs"]) or "-")])
+                      "needs done: " + (", ".join("%s on %s (%s)" % (x, node(p, x)["branch"], p["state"].get(x, {}).get("evidence", "")) for x in n["needs"]) or "-")])
 
 
 def start(s, i, worker, t):
