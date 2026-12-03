@@ -117,7 +117,7 @@ def age_days():
 
 
 def _has(raw, i): return bool(i) and bool(re.search(r"(?<![\w.:/-])%s(?![\w.:/-])" % re.escape(i), raw))
-def offered(ext): return store.data("offered", getattr(store, "harness", lambda: "unknown")() + "." + ext)
+def offered(ext): return store.data("offered", store.harness() + "." + ext)
 
 
 def wheel():
@@ -127,8 +127,8 @@ def wheel():
     try: age = (time.time() - time.mktime(time.strptime(raw.split()[1], "%Y-%m-%dT%H:%M:%S"))) / 3600
     except (ValueError, IndexError, OverflowError): pass
     text = store.read(offered("wheel.md")) or "".join(l + "\n" for l in store.read(table()).splitlines() if l.startswith("|") and (
-        set(l) <= set("|-: ") or l.lower().startswith("| worker") or any(_has(raw, short(r[0])) for r in rows(l))))
-    return text, ("no list of the models this harness offers" if not raw.strip() else "the list of offered models is %d h old" % age if age > store.config().get("offered_hours", 24)
+        set(l) <= set("|-: ") or l.lower().startswith("| worker") or any(_has(raw, first(r[0])) for r in rows(l))))
+    return text, ("no list of the models this harness offers" if not raw.strip() else "the list of offered models is %d h old" % age if age > store.config()["offered_hours"]
                   else "" if usable(text) else "no offered model has a row")
 
 
@@ -165,7 +165,8 @@ def rows(text):
 def usable(text): return any(re.search(r"routine|ordinary|hard", r[2].lower()) for r in rows(text))
 
 
-def short(cell): return (str(cell).split() or [""])[0].lower()
+first = lambda cell: (str(cell).split() or [""])[0]  # a worker's id as its row writes it: it must appear so in the host's list
+short = lambda cell: first(cell).lower()
 
 
 def maker(r):
@@ -273,13 +274,13 @@ def median(v):
 
 def track():
     """One pass over the log: (each worker's last 10 timed minutes from its good outcomes, oldest first; its quality factor
-    over its last 10 good/bad outcomes: ((good+1)/(n+2))/((n+1)/(n+2)) = (good+1)/(n+1))."""
-    sp, ql = {}, {}
+    over its last 10 good/bad outcomes: ((good+1)/(n+2))/((n+1)/(n+2)) = (good+1)/(n+1); how many good/bad outcomes it has)."""
+    sp, ql, n = {}, {}, {}
     for o in store.records("outcomes.jsonl"):
         w = short(o["model"] if isinstance(o.get("model"), str) and o["model"].strip() else o["worker"] if isinstance(o.get("worker"), str) else "")
         if w and o.get("verdict") == "good" and type(o.get("minutes")) is int and 0 < o["minutes"] <= 10000: sp.setdefault(w, []).append(o["minutes"])
-        if w and o.get("verdict") in ("good", "bad"): ql.setdefault(w, []).append(o["verdict"] == "good")
-    return {w: v[-10:] for w, v in sp.items()}, {w: (sum(v[-10:]) + 1) / (len(v[-10:]) + 1) for w, v in ql.items()}
+        if w and o.get("verdict") in ("good", "bad"): ql.setdefault(w, []).append(o["verdict"] == "good"); n[w] = n.get(w, 0) + 1
+    return {w: v[-10:] for w, v in sp.items()}, {w: (sum(v[-10:]) + 1) / (len(v[-10:]) + 1) for w, v in ql.items()}, n
 
 
 def speeds(): return track()[0]
@@ -321,8 +322,9 @@ def plan_use(text, cwd=None, now=None):
 def shares(use): return {p: max(FLOOR, min(1 - x for x in u.values())) for p, u in use.items()}
 
 
-def choose(text, cls, skip=(), review=None, rand=None, speed=None, gone=None, now=None, quality=None, share=None):
-    """One worker of this class, by a wheel weighted by table order (the first of n has weight n, the last 1)
+def choose(text, cls, skip=(), review=None, rand=None, speed=None, gone=None, now=None, quality=None, share=None, tried=None):
+    """One worker of this class, by a wheel weighted by table order (the first of n has weight n, the last 1; a worker with
+    fewer than 3 judged good/bad outcomes (`tried`, from `track`) has the first's weight, so a new model is tried)
     times its speed: the fastest candidate's median minutes over its own, cubed, at least 0.02 (1 with no timed jobs),
     times its quality factor over its last 10 good/bad outcomes ((good+1)/(n+1), so no bad runs keeps weight 1),
     times its provider's share of plan left (`share`, from `shares`: at least FLOOR), so no plan runs dry early.
@@ -336,8 +338,7 @@ def choose(text, cls, skip=(), review=None, rand=None, speed=None, gone=None, no
         rand = random.random
     med = {short(r[0]): median(speed[short(r[0])]) for r in left if (speed or {}).get(short(r[0]))}
     fast, qual = min(med.values(), default=1), quality or {}
-    tried = lambda r: sum(1 for o in store.records("outcomes.jsonl") if o.get("verdict") in ("good", "bad") and short(o.get("model") or o.get("worker") or "") == short(r[0]))
-    weights = [(len(left) if tried(r) < 3 else w) * (max(0.02, (fast / med[short(r[0])]) ** 3) if short(r[0]) in med else 1)
+    weights = [(len(left) if (tried or {}).get(short(r[0]), 0) < 3 else w) * (max(0.02, (fast / med[short(r[0])]) ** 3) if short(r[0]) in med else 1)
                * max(1 / 11, qual.get(short(r[0]), 1)) * (share or {}).get(pkey(r[7]), 1) for w, r in zip(range(len(left), 0, -1), left)]
     x = rand() * sum(weights)
     for weight, r in zip(weights, left):
@@ -372,8 +373,8 @@ def pick(args, cwd=None, rand=None):
     if review is not None and not any(short(r[0]) == short(review) for r in rows(text)):
         print("sisi pick: %r is not a worker in the models table; --review-of names the worker whose work is reviewed." % review)
         return 1
-    (speed, qual), gone, now = track(), away(), time.time()
-    r = choose(text, cls, skip, review, rand, speed=speed, gone=gone, now=now, quality=qual, share=shares(plan_use(text, cwd, now)))
+    (speed, qual, tried), gone, now = track(), away(), time.time()
+    r = choose(text, cls, skip, review, rand, speed=speed, gone=gone, now=now, quality=qual, share=shares(plan_use(text, cwd, now)), tried=tried)
     if not r:
         bad = next((maker(x) for x in rows(text) if short(x[0]) == short(review)), None)
         again = {"routine": " Choose again from ordinary.", "ordinary": " Choose again from hard."}.get(cls, "")
@@ -467,29 +468,44 @@ def sync_late(s, cwd, sid, add=True):
 
 
 def judge(args, cwd=None):
-    """`sisi judge WORKER good|bad|out "<why>" [--minutes N] [--newest] | extend MINUTES "<why>" [--newest]`."""
+    """`sisi judge WORKER good|bad|out "<why>" [--minutes N] [--newest] [--node ID] | extend MINUTES "<why>" [--newest] [--node ID]`.
+    Without --node a verdict closes the worker's oldest open job (--newest: its newest); with --node, the job that runs that plan node."""
     from . import retro  # not at the top: hooks import this module and must stay quick
-    args, newest, minutes, note = [a for a in args if a != "--newest"], "--newest" in args, None, ""
+    args, newest, minutes, note, node = [a for a in args if a != "--newest"], "--newest" in args, None, "", None
     if "--minutes" in args:
         i = args.index("--minutes")
         v, args = (args[i + 1:i + 2] or [""])[0], args[:i] + args[i + 2:]
         minutes = int(v) if re.fullmatch(r"[1-9]\d{0,3}|10000", v) else 0
+    if "--node" in args:  # the plan node whose job is judged: one worker may run several
+        i = args.index("--node")
+        node, args = (args[i + 1:i + 2] or [""])[0], args[:i] + args[i + 2:]
     ext = len(args) == 4 and args[1] == "extend" and minutes is None and re.fullmatch(r"[1-9]\d{0,3}|10000", args[2])
-    if not args or not args[0].strip() or not (ext or (len(args) == 3 and args[1] in ("good", "bad", "out") and minutes != 0)) or len(args[-1].split()) < 3:
-        print('usage: sisi judge WORKER good|bad|out "<what it did well or badly, or the provider\'s message when it hit a limit, in a sentence>" [--minutes N] [--newest] | extend MINUTES "<reason, 3+ words>" [--newest]')
+    if not args or not args[0].strip() or not (ext or (len(args) == 3 and args[1] in ("good", "bad", "out") and minutes != 0)) or len(args[-1].split()) < 3 \
+            or (node is not None and not re.fullmatch(r"[a-z0-9-]{1,30}", node)):
+        print('usage: sisi judge WORKER good|bad|out "<what it did well or badly, or the provider\'s message when it hit a limit, in a sentence>" [--minutes N] [--newest] [--node ID] | extend MINUTES "<reason, 3+ words>" [--newest] [--node ID]')
         return 1
-    trows = rows(store.read(table()) + wheel()[0])
+    wrows = rows(wheel()[0])  # a worker's wheel row wins over its table row (the list is the truth), and is counted once
+    trows = wrows + [r for r in rows(store.read(table())) if short(r[0]) not in {short(x[0]) for x in wrows}]
     hits = [r for r in trows if short(r[0]) == short(args[0])] or [r for r in trows if claim({"picked": [short(r[0])]}, args[0], True)]
     if args[1] == "out" and len(hits) != 1:  # a verdict that names no one worker would change nothing
         return print("sisi judge: %r is not one worker of the models table; name it as the table does." % args[0]) or 1
-    model = (hits[0][0].split() or [""])[0] if len(hits) == 1 else args[0]
+    model = first(hits[0][0]) if len(hits) == 1 else args[0]
     wkey, sid, now, began = short(model), store.current_session(cwd), time.time(), None
     if sid:
         with store.session(sid) as s:
             starts = s["starts"].get(wkey) if isinstance(s.get("starts"), dict) else None
-            cand = (starts.pop(-1 if newest else 0) if not ext else starts[-1 if newest else 0]) if isinstance(starts, list) and starts else None
-            if ext and not newest:  # the job that is late, not just the oldest open one
-                cand = next((min(t for w, t, *_ in l if w == wkey) for l in (late(s, 2), late(s, 1)) if any(w == wkey for w, *_ in l)), cand)
+            open_ = starts if isinstance(starts, list) else []  # this worker's open starts
+            if node is not None:  # --node: the job that runs this plan node
+                from . import plan
+                v = ((plan.get(s) or {}).get("state") or {}).get(node)
+                if not (isinstance(v, dict) and v.get("st") == "running" and v.get("worker") == wkey):
+                    return print("sisi judge: node %s is not a job %s is running here, so --node names nothing. Nothing was changed." % (node, wkey)) or 1
+                cand = v["since"] if type(v.get("since")) in (int, float) and v["since"] in open_ else None
+                not ext and cand is not None and open_.remove(cand)
+            else:
+                cand = (open_.pop(-1 if newest else 0) if not ext else open_[-1 if newest else 0]) if open_ else None
+                if ext and not newest:  # the job that is late, not just the oldest open one
+                    cand = next((min(t for w, t, *_ in l if w == wkey) for l in (late(s, 2), late(s, 1)) if any(w == wkey for w, *_ in l)), cand)
             ok_t = type(cand) in (int, float) and math.isfinite(cand) and cand <= now
             if ext:
                 if not ok_t: return print("sisi judge: no open job for %s." % args[0]) or 1
@@ -498,13 +514,14 @@ def judge(args, cwd=None):
                 isinstance(s.get("reminded"), list) and s.__setitem__("reminded", [x for x in s["reminded"] if x != [wkey, cand]])
                 return sync_late(s, cwd, sid, False) or print("extended %s limit to %d min." % (wkey, lim)) or 0
             isinstance(s.get("meta"), dict) and s["meta"].pop("%s %r" % (wkey, cand), None)
-            if s.get("plan"): from . import plan; plan.judged(s, wkey, cand, args[1])
+            if node is not None: s["plan"]["state"][node] = {"st": "done", "evidence": "judged good"} if args[1] == "good" else {"st": "failed", "why": "judged " + args[1]}  # as plan.judged moves the node its job started
+            elif s.get("plan"): from . import plan; plan.judged(s, wkey, cand, args[1])
             if ok_t:
                 began = cand
                 minutes = minutes or max(1, int((now - began) / 60))
-                note = " (job started %s, %d more open for this worker)" % (time.strftime("%H:%M", time.localtime(began)), len(starts))
+                note = " (job started %s, %d more open for this worker)" % (time.strftime("%H:%M", time.localtime(began)), len(open_))
             sync_late(s, cwd, sid, False)
-    elif ext: return print("sisi judge: no open job for %s." % args[0]) or 1
+    elif ext or node is not None: return print("sisi judge: no open job for %s." % args[0]) or 1
     iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t))
     rec = {"ts": iso(now), "ended": iso(now), "worker": args[0], "model": model, "verdict": args[1],
            "why": retro.clean(args[2]), "project": os.path.basename(store.project_root(cwd)),
@@ -551,7 +568,7 @@ def run(args, cwd=None):
         return plan.issue("models offered", OFFERED % (store.read(table()).rstrip() or "(none yet)", raw), cwd) or 0
     if len(args) == 3 and args[:2] == ["offered", "--record"]:
         raw, text = store.read(offered("txt")), store.read(args[2])
-        bad = [r[0] for r in rows(text) if not (_has(raw, short(r[0])) and short(r[0]) in r[1].lower() and len(re.findall(r"routine|ordinary|hard", r[2].lower())) == 1)]
+        bad = [r[0] for r in rows(text) if not (_has(raw, first(r[0])) and short(r[0]) in r[1].lower() and len(re.findall(r"routine|ordinary|hard", r[2].lower())) == 1)]
         if not raw or not rows(text) or bad or len(rows(text)) > 80:
             return print("sisi models: %s. Nothing was changed." % ("needs the list first (`sisi models offered < FILE`) and 1 to 80 rows" if not raw or not rows(text) or len(rows(text)) > 80 else "not in the list verbatim, in the how-to-call cell, or not one class: " + ", ".join(bad))) or 1
         with store.lock("models"):

@@ -41,9 +41,10 @@ Delegation
   sisi pick routine|ordinary|hard [--review-of WORKER] [--not WORKER ...] [--limit MINUTES] [--branch NAME]
                                    the wheel gives you one worker for a ready plan node (or of a class, for a
                                    `sisi chore:` brief); one pick, one delegation
-  sisi judge WORKER good|bad|out WHY | extend MINUTES WHY [--newest]
+  sisi judge WORKER good|bad|out WHY | extend MINUTES WHY [--newest] [--node ID]
                                    how a delegation went (`out` with the provider's own message when it hit a
-                                   limit: sisi tries it again by itself), or give a running job more time
+                                   limit: sisi tries it again by itself), or give a running job more time;
+                                    --node ID names the job itself when one worker runs two plan nodes
   sisi direct REASON               allow yourself more direct tool calls this turn, with the reason
 
 Setting up
@@ -59,7 +60,7 @@ Your own rules, models table and retro log live in ~/.local/share/sisi ($SISI_DA
 a project's rules live in its .sisi/rules.md. Settings: "core" in
 its config.json (gate, meter, direct_calls, direct_extension, rules_lines, rules_chars, organize_after,
 research_days, shell_workers, enforce, worker_minutes, retro_minutes, disk_free_percent, disk_drop_percent, checkouts,
-auto_update, update_hours, update_url)."""
+auto_update, update_hours, update_url, offered_hours)."""
 
 
 def main(argv):

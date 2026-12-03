@@ -26,8 +26,7 @@ GIT_ERROR = ""  # why the last git call that failed did: the first line of its s
 DEFAULTS = {"gate": True, "meter": True, "direct_calls": 8, "direct_extension": 8,
             "rules_lines": 30, "rules_chars": 4000, "organize_after": 8, "audit_after": 12, "research_days": 3, "shell_workers": False, "enforce": True,
             "worker_minutes": 90, "retro_minutes": 5, "disk_free_percent": 20, "disk_drop_percent": 5, "checkouts": 8,
-            "auto_update": True, "update_hours": 24, "update_url": "https://github.com/swaits/sisi",
-            "offered_hours": 24}
+            "auto_update": True, "update_hours": 24, "update_url": "https://github.com/swaits/sisi", "offered_hours": 24}
 
 def config():
     cfg = dict(DEFAULTS)
@@ -45,11 +44,7 @@ def harness():
         table = json.loads(read(os.path.join(ROOT, "canon", "harnesses.json")) or "[]")
     except ValueError:
         table = []
-    for h in table:
-        value = os.environ.get(h.get("here") or "")
-        if value:
-            return re.sub(r"[^a-z0-9._-]+", "-", (h["name"] + "-" + value).lower())[:60]
-    return "unknown"
+    return next((re.sub(r"[^a-z0-9._-]+", "-", (h["name"] + "-" + v).lower())[:60] for h in table if isinstance(h, dict) and (v := os.environ.get(h.get("here") or ""))), "unknown")
 
 
 def data(*parts):
