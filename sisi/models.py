@@ -70,7 +70,7 @@ Below is the host's raw list of the models it offers, and the researched table. 
 in the table's columns (| worker | provider | maker | how to call it | use for | cost | efficiency | good at, bad at | notes |). A known model: copy
 its row, with "how to call it" replaced by the exact dispatch from the list. An unknown model: a provisional row (provider, maker, use for
 exactly one of routine|ordinary|hard as a guess, the dispatch, notes starting `new: <one-line reason for the class>`). Skip any provider the list marks
-disabled or unable to run child tasks. Never invent an id: each worker id must appear verbatim in the list and in its dispatch. Write the table to a
+disabled or unable to run child tasks. An id like default that names no specific model is never a row. Never invent an id: each worker id must appear verbatim in the list and in its dispatch. Write the table to a
 file and run `sisi models offered --record FILE`.
 
 === The table now ===
@@ -116,7 +116,7 @@ def age_days():
     except OSError: return None
 
 
-def _has(raw, i): return bool(i) and bool(re.search(r"(?<![\w.:/-])%s(?![\w.:/-])" % re.escape(i), raw))
+def _has(raw, i): return bool(i) and bool(re.search(r"(?<![^\s\"'`,\[\]{}<>|=/])%s(?![^\s\"'`,\[\]{}<>|=])" % re.escape(i), raw))
 def offered(ext): return store.data("offered", store.harness() + "." + ext)
 
 
@@ -126,9 +126,10 @@ def wheel():
     raw, age = store.read(offered("txt")), 1e9
     try: age = (time.time() - time.mktime(time.strptime(raw.split()[1], "%Y-%m-%dT%H:%M:%S"))) / 3600
     except (ValueError, IndexError, OverflowError): pass
+    body = raw.partition("\n")[2]
     text = store.read(offered("wheel.md")) or "".join(l + "\n" for l in store.read(table()).splitlines() if l.startswith("|") and (
-        set(l) <= set("|-: ") or l.lower().startswith("| worker") or any(_has(raw, first(r[0])) for r in rows(l))))
-    return text, ("no list of the models this harness offers" if not raw.strip() else "the list of offered models is %d h old" % age if age > store.config()["offered_hours"]
+        set(l) <= set("|-: ") or l.lower().startswith("| worker") or any(_has(body, first(r[0])) for r in rows(l))))
+    return text, ("no list of the models this harness offers" if not body.strip() else "the list of offered models is %d h old" % age if age > store.config()["offered_hours"]
                   else "" if usable(text) else "no offered model has a row")
 
 
@@ -139,10 +140,11 @@ def stale(mark=None):
         try: store.write(store.data("models.stale"), who + "\n")
         except Exception: pass  # best effort: a refusal never depends on it
     age = age_days()
-    if why := wheel()[1]: return "sisi: %s: %s" % (why, REFRESH)
+    wtext, why = wheel()
+    if why: return "sisi: %s: %s" % (why, REFRESH)
     if age is None or age > store.config()["research_days"]:
         return "sisi: " + ("there is no models table yet. " if age is None else "the models table is %d days old. " % age) + ASK
-    return ("sisi: a delegation named `%s`, which the models table does not list. " % who + ASK) if who and not known(store.read(table()), who) else ""
+    return ("sisi: a delegation named `%s`, which the models table does not list. " % who + ASK) if who and not known(store.read(table()) + "\n" + wtext, who) else ""
 
 
 KEYS = ("worker", "how", "use", "cost", "good", "notes", "maker", "provider", "efficiency")  # a column is known by its header's first word
@@ -181,7 +183,7 @@ def command(row): return "<brief>" in row[1] and "host subagent" not in row[1].l
 
 def is_call(command_line):
     """Does any segment of this shell command start a worker in the table (after nohup, exec, time, env, VAR=)?"""
-    starts = {(r[1].replace("`", "").split() or [""])[0] for r in rows(store.read(table())) if command(r)} - LAUNCHERS
+    starts = {(r[1].replace("`", "").split() or [""])[0] for r in rows(store.read(table()) + "\n" + store.read(offered("wheel.md"))) if command(r)} - LAUNCHERS
     for seg in re.split(r"&&|\|\||[;|&\n]", command_line):
         words = [w for w in seg.split()]
         while words and (words[0] in ("nohup", "exec", "time", "env") or re.match(r"[A-Za-z_]\w*=", words[0])):
@@ -365,11 +367,8 @@ def pick(args, cwd=None, rand=None):
         print("usage: sisi pick routine|ordinary|hard [--review-of WORKER] [--not WORKER ...] [--limit MINUTES] [--branch NAME]")
         return 1
     text, why = wheel()
-    if why: return print("sisi pick: %s: %s" % (why, REFRESH)) or 1
+    if why: return print("sisi pick: %s: %s" % (why, "run `sisi models offered < FILE` and hand the printed `models offered` chore to any model the host offers." if why == "no offered model has a row" else REFRESH)) or 1
     mine = [r for r in rows(text) if r[2].strip().lower() == cls]
-    for r in rows(text):
-        if len(re.findall(r"routine|ordinary|hard", r[2].lower())) > 1:
-            print("%s is in more than one class and is on no wheel: rebuild the table" % short(r[0]))
     if review is not None and not any(short(r[0]) == short(review) for r in rows(text)):
         print("sisi pick: %r is not a worker in the models table; --review-of names the worker whose work is reviewed." % review)
         return 1
@@ -384,10 +383,18 @@ def pick(args, cwd=None, rand=None):
                else "sisi pick: the models table has no worker of class %s." % cls)
               + (" The first is back on the wheel at %s." % clock(first) if first is not None else "") + again)
         return 1
-    sid = store.current_session(cwd)
+    for x in rows(text):
+        if len(re.findall(r"routine|ordinary|hard", x[2].lower())) > 1:
+            print("%s is in more than one class and is on no wheel: rebuild the table" % short(x[0]))
+    sid, also = store.current_session(cwd), []
     if sid:
         with store.session(sid) as s:
-            s.setdefault("picked", []).append(w := short(r[0]))
+            w = short(r[0])
+            if node:
+                st = (s.get("plan") or {}).get("state") or {}
+                also = list(dict.fromkeys([k for k, v in st.items() if isinstance(v, dict) and v.get("st") == "running" and v.get("worker") == w and k != node]
+                                          + [m["node"] for m in (s.get("pending") or {}).get(w, []) if isinstance(m, dict) and m.get("node") and m.get("node") != node]))
+            s.setdefault("picked", []).append(w)
             q = s["pending"] if isinstance(s.get("pending"), dict) else {}
             s["pending"] = {**q, w: (q[w] if isinstance(q.get(w), list) else []) + [{"limit": limit, "branch": branch, "node": node}]}  # one entry per pick, claimed in order
     print("worker: %s (model id: %s)\nstart it with the host's delegation tool; one pick buys one delegation" % (r[0], short(r[0])))
@@ -400,6 +407,7 @@ def pick(args, cwd=None, rand=None):
             clock(g[0]), g[1][:160] + ("…" if len(g[1]) > 160 else "")))
     from . import plan
     print(plan.record_line())
+    also and print("this worker already runs node %s: judge with --node %s" % (", ".join(also), node))
     if node and sid:
         with store.session(sid) as s: print(plan.header(s["plan"], node))
     return 0
@@ -487,10 +495,16 @@ def judge(args, cwd=None):
     wrows = rows(wheel()[0])  # a worker's wheel row wins over its table row (the list is the truth), and is counted once
     trows = wrows + [r for r in rows(store.read(table())) if short(r[0]) not in {short(x[0]) for x in wrows}]
     hits = [r for r in trows if short(r[0]) == short(args[0])] or [r for r in trows if claim({"picked": [short(r[0])]}, args[0], True)]
-    if args[1] == "out" and len(hits) != 1:  # a verdict that names no one worker would change nothing
+    sid, ohits = store.current_session(cwd), []
+    if not hits and sid:
+        try: st = json.loads(store.read(store._session_path(sid)) or "{}")
+        except ValueError: st = {}
+        open_w = sorted({w for w, v in (st.get("starts") or {}).items() if isinstance(v, list) and v} | set(st.get("picked") or ()))
+        ohits = [w for w in open_w if w == short(args[0])] or [w for w in open_w if claim({"picked": [w]}, args[0], True)]
+    if args[1] == "out" and len(hits) != 1 and len(ohits) != 1:  # a verdict that names no one worker would change nothing
         return print("sisi judge: %r is not one worker of the models table; name it as the table does." % args[0]) or 1
-    model = first(hits[0][0]) if len(hits) == 1 else args[0]
-    wkey, sid, now, began = short(model), store.current_session(cwd), time.time(), None
+    model = first(hits[0][0]) if len(hits) == 1 else ohits[0] if len(ohits) == 1 else args[0]
+    wkey, now, began = short(model), time.time(), None
     if sid:
         with store.session(sid) as s:
             starts = s["starts"].get(wkey) if isinstance(s.get("starts"), dict) else None
@@ -567,9 +581,9 @@ def run(args, cwd=None):
         from . import plan
         return plan.issue("models offered", OFFERED % (store.read(table()).rstrip() or "(none yet)", raw), cwd) or 0
     if len(args) == 3 and args[:2] == ["offered", "--record"]:
-        raw, text = store.read(offered("txt")), store.read(args[2])
-        bad = [r[0] for r in rows(text) if not (_has(raw, first(r[0])) and short(r[0]) in r[1].lower() and len(re.findall(r"routine|ordinary|hard", r[2].lower())) == 1)]
-        if not raw or not rows(text) or bad or len(rows(text)) > 80:
+        raw, text = store.read(offered("txt")).partition("\n")[2], store.read(args[2])
+        bad = [r[0] for r in rows(text) if not (_has(raw, first(r[0])) and _has(r[1].lower(), short(r[0])) and len(re.findall(r"routine|ordinary|hard", r[2].lower())) == 1)]
+        if not raw.strip() or not rows(text) or bad or len(rows(text)) > 80:
             return print("sisi models: %s. Nothing was changed." % ("needs the list first (`sisi models offered < FILE`) and 1 to 80 rows" if not raw or not rows(text) or len(rows(text)) > 80 else "not in the list verbatim, in the how-to-call cell, or not one class: " + ", ".join(bad))) or 1
         with store.lock("models"):
             store.write(offered("wheel.md"), text.strip() + "\n")

@@ -225,11 +225,12 @@ def _outside(s, tool, ti, brief, text, shell, names, cfg):
     shell and not cfg["shell_workers"] and why.append(NOSHELL)
     s.get("done") or chore is not None or why.append(NODONE)
     stray and (cfg["enforce"] or plan.get(s)) and why.append(stray)  # as reminders, plan notes only once there is a plan
+    offered_chore = chore is not None and isinstance(s.get("chores"), list) and s["chores"][chore][0] == "models offered"
     probe = json.loads(json.dumps({k: s.get(k) for k in ("picked", "starts", "pending", "meta", "workers_since") if k in s}))
-    table_text = store.read(models.table()) + models.wheel()[0]
+    table_text = store.read(models.table()) + "\n" + models.wheel()[0]
     if tool != "workflow" and not models.claim(probe, text, not shell and bool(names[0]), node):
         known = models.known(table_text, text)
-        if models.usable(table_text):  # with no usable table there is nothing to pick from: `sisi models` says to research it
+        if not offered_chore and models.usable(table_text):  # with no usable table there is nothing to pick from: `sisi models` says to research it
             not shell and text.strip() and not known and models.stale(text)
             why.append(UNKNOWN if not shell and text.strip() and not known else UNPICKED)
     elif tool != "workflow":

@@ -149,6 +149,44 @@ class Offered(unittest.TestCase):
             seen.add(self.picked(out))
         self.assertIn("subq/subq-savant-latest", seen)
 
+    def test_9_provider_prefix_slash_and_comma_boundaries_accepted_while_suffix_slash_rejected(self):
+        self.sisi("models", "offered", stdin="opencode-go/deepseek-v4.1-flash\ngemini-2.5/extra\n")
+        good = self.write(os.path.join(self.tmp, "good.md"), HEADER +
+                          "| deepseek-v4.1-flash | `delegate_task model=opencode-go/deepseek-v4.1-flash, fast` | routine | free | fast | |\n")
+        rc, out, err = self.sisi("models", "offered", "--record", good)
+        self.assertEqual(rc, 0, out + err)
+        bad = self.write(os.path.join(self.tmp, "bad.md"), HEADER +
+                         "| gemini-2.5 | `delegate_task model=gemini-2.5` | routine | free | fast | |\n")
+        rc, out, err = self.sisi("models", "offered", "--record", bad)
+        self.assertEqual(rc, 1, out + err)
+
+    def test_10_models_offered_chore_allowed_with_default_subagent_while_research_chore_requires_pick(self):
+        self.write(os.path.join(self.data, "config.json"), json.dumps({"core": {"enforce": True}}))
+        self.table(HEADER + ALPHA)
+        e = dict(self.env, SISI_SESSION_ID="s1")
+        self.sisi("tick", stdin=json.dumps({"session_id": "s1", "cwd": self.proj}), env=e)
+        self.sisi("prompt", stdin=json.dumps({"session_id": "s1", "cwd": self.proj, "prompt": "go"}), env=e)
+        self.sisi("done", "--goal", "ship the change cleanly", "--check", "unit tests pass cleanly", "--next", "merge to main", env=e)
+        rc, out, _ = self.sisi("models", "offered", stdin="gamma\n", env=e)
+        self.assertEqual(rc, 0, out)
+        chore_line = out.splitlines()[0]
+        rc_p, out_p, _ = self.sisi("pick", "routine", env=e)
+        self.assertEqual(rc_p, 1, out_p)
+        self.assertIn("hand the printed `models offered` chore to any model the host offers", out_p)
+        _, out_w, _ = self.sisi("watch", stdin=json.dumps({
+            "session_id": "s1", "cwd": self.proj, "hook_event_name": "PreToolUse",
+            "tool_name": "Agent", "tool_input": {"prompt": chore_line + "\nRun `sisi chore show`"},
+        }), env=e)
+        self.assertEqual(out_w.strip(), "", out_w)
+        rc_r, out_r, _ = self.sisi("models", "research", env=e)
+        self.assertEqual(rc_r, 0, out_r)
+        res_line = out_r.splitlines()[0]
+        _, out_w2, _ = self.sisi("watch", stdin=json.dumps({
+            "session_id": "s1", "cwd": self.proj, "hook_event_name": "PreToolUse",
+            "tool_name": "Agent", "tool_input": {"prompt": res_line + "\nRun `sisi chore show`"},
+        }), env=e)
+        self.assertEqual(json.loads(out_w2)["hookSpecificOutput"]["permissionDecision"], "deny", out_w2)
+
 
 if __name__ == "__main__":
     unittest.main()

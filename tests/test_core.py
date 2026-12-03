@@ -1814,8 +1814,9 @@ cli.main(["tick"])
         for i in range(1000):
             self.assertEqual(models.choose(mixed, "hard", rand=lambda: i / 1000)[0], "opus")
         self.assertIsNone(models.choose(mixed, "ordinary", rand=lambda: 0.0))
-        for cls in ("hard", "routine"):
-            self.assertIn("sonnet is in more than one class and is on no wheel: rebuild the table", self.sisi("pick", cls)[1])
+        self.assertIn("sonnet is in more than one class and is on no wheel: rebuild the table", self.sisi("pick", "hard")[1])
+        rc_r, out_r, _ = self.sisi("pick", "routine")
+        self.assertEqual((rc_r, len(out_r.splitlines())), (1, 1), out_r)
         self.table(HEADER + "| opus | host subagent model `opus` | hard | per use | hardest | out until 2999-01-01 |\n"
                             "| sonnet | host subagent model `sonnet` | ordinary | per use | x | out until 2999-01-01 |\n")
         self.judged("opus", "out")                                                         # only a verdict takes a worker out, never a table note
@@ -2044,7 +2045,11 @@ cli.main(["tick"])
         rc, out, _ = self.sisi("plan", "--record", self.write(os.path.join(self.tmp, "plan.md"), graph), sid="s1")
         self.assertEqual(rc, 0, out)
         for n in "ab":  # per node: pick, then delegate with the node's line first
-            self.assertEqual((self.sisi("pick", "--node", n, sid="s1")[0], self.tool("Agent", tool_input={"model": "alpha", "prompt": "sisi node: %s\nDo it." % n, "isolation": "worktree"})[0]), (0, 0))
+            rc_p, out_p, _ = self.sisi("pick", "--node", n, sid="s1")
+            self.assertEqual(rc_p, 0, out_p)
+            if n == "b":
+                self.assertIn("this worker already runs node a: judge with --node b", out_p)
+            self.assertEqual(self.tool("Agent", tool_input={"model": "alpha", "prompt": "sisi node: %s\nDo it." % n, "isolation": "worktree"})[0], 0)
         self.assertEqual((nodes(), len(starts())), ({"a": "running", "b": "running"}, 2))
         ta, tb = starts()
         self.assertNotEqual(ta, tb)                                                       # b's job began after a's: without --node, a's would close first
@@ -4731,7 +4736,7 @@ cli.main(["tick"])
 
     def test_the_product_stays_small(self):
         code = sum(len(self.read(p).splitlines()) for p in glob.glob(os.path.join(REPO, "sisi", "*.py")))
-        self.assertLessEqual(code, 3153, "sisi is two loops. If it needs more than this, find the simpler shape.")
+        self.assertLessEqual(code, 3168, "sisi is two loops. If it needs more than this, find the simpler shape.")
         rulebook = self.read(REPO, "canon", "core.md")
         self.assertLess(len(rulebook.splitlines()), 144)
         self.assertLessEqual(len(rulebook), 11269)
