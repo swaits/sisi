@@ -136,12 +136,24 @@ def _append(text, new):
     return (text or "") + ("\n" if text and not text.endswith("\n") else "") + "".join(l + "\n" for l in new)
 
 
-def _check_writable(p):
+def _drops_text(p, limit=2000000):
+    """Read a non-link drops log up to `limit` bytes, or None when absent; OSError if unreadable or oversize."""
+    try:
+        with open(p, "rb", opener=lambda q, f: os.open(q, f | os.O_NOFOLLOW)) as f:
+            raw = f.read(limit + 1)
+    except FileNotFoundError:
+        return None
+    if len(raw) > limit:
+        raise OSError("%s is over %d bytes" % (os.path.join(*p.split(os.sep)[-2:]), limit))
+    return raw.decode("utf-8", "replace")
+
+
+def _check_writable(p, capped=True):
     if not p:
         raise OSError("this folder is inside a git directory or a bare repository")
     for t, label, folder in ((os.path.dirname(p), os.path.basename(os.path.dirname(p)), True), (p, os.path.join(*p.split(os.sep)[-2:]), False)):
         why = (("a symlink" if os.path.islink(t) else "not a directory" if os.path.lexists(t) and not os.path.isdir(t) else "") if folder
-               else store.regular(t)[0]) or ("read-only" if os.path.exists(t) and not os.access(t, os.W_OK) else "")
+               else ("" if not capped and store.regular(t)[0] == "over 64,000 bytes" else store.regular(t)[0])) or ("read-only" if os.path.exists(t) and not os.access(t, os.W_OK) else "")
         if why:
             raise OSError("%s is %s" % (label, why))
     if not os.path.exists(os.path.dirname(p)) and not os.access(os.path.dirname(os.path.dirname(p)), os.W_OK):
@@ -516,12 +528,13 @@ def organize_record(answer_file, cwd):
             if core:
                 change[cp] = (cb := _text(cp), "".join(l + "\n" for l in dict.fromkeys(_parse(cb or "") + core)))
             if recs:
-                old = store.read(dp) if os.path.exists(dp) else None
+                _check_writable(dp, capped=False)
+                old = _drops_text(dp)
                 change[dp] = (old, _append(old, [json.dumps({"ts": ts, "rule": r, "problem": pn, "reason": why}, sort_keys=True) for r, pn, why in recs]))
             if amap != old_amap:
                 ap = store.data(PROBLEMS)
                 change[ap] = (_text(ap), json.dumps({str(k): v for k, v in sorted(amap.items())}, sort_keys=True))
-            [_check_writable(p) for p in change if change[p][1] is not None and (p != dp or os.path.islink(dp))]  # the drops log may pass 64,000 bytes
+            [_check_writable(p) for p in change if change[p][1] is not None and p != dp]
             now, home = {USER: got[USER], PROJECT: got[PROJECT], CORE: core}, {USER: up, PROJECT: pp, CORE: cp}
             flat = [l for sec in now.values() for l in sec]
             over = [l for l in dict.fromkeys(flat) if sum(l in sec for sec in now.values()) > 1]
