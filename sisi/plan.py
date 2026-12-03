@@ -6,7 +6,7 @@ ready and not started. The plan lives in the session state and closes with the p
 import contextlib, fnmatch, hashlib, os, re, time
 from . import store
 
-CLASSES = ("routine", "ordinary", "hard", "lead")
+CLASSES = ("routine", "ordinary", "hard", "deep", "lead")
 COLS = ("node", "class", "needs", "branch", "files", "check", "why")
 NODE_LINE = re.compile(r"\W{0,6}sisi node:\s*([a-z0-9-]{1,30})\s*$", re.I)
 CHORE_LINE = re.compile(r"\W{0,6}sisi chore:\s*(.+?)(?:\s+([0-9a-f]{8}))?\s*$", re.I)
@@ -28,7 +28,7 @@ Next: %(next)s
 Answer with exactly one markdown table and nothing else:
 | node | class | needs | branch | files | check | why |
 - node: a short id, [a-z0-9-], at most 30 characters, unique.
-- class: routine, ordinary, hard, or lead (done by the lead itself: the final join, and judgement only it can make).
+- class: routine, ordinary, hard, deep, or lead (done by the lead itself: the final join, and judgement only it can make).
 - needs: the node ids that must be done first, comma-separated, or -.
 - branch: its own git branch (each worker node gets its own worktree and build folder); - for a lead node.
 - files: the paths, folders or globs it may change, comma-separated (- for none). Nodes that can run at the same
@@ -45,7 +45,10 @@ spending its own quota on meta work. The lead is almost always the most expensiv
 measuring that feed a brief (gather the facts for node X, list call sites, measure) are routine nodes whenever their
 output can be checked; the lead keeps only the judgement. Near-free routine models take any task that can be
 specified exactly (exact files, exact change, a test that decides), and keep being tried on such tasks so their
-record grows; judgement-heavy or design work goes straight to hard.
+record grows; judgement-heavy or design work goes to hard; deep (the dearest tier) is picked on purpose only for the
+hardest jobs that need the most deep thought and highest intelligence (novel design, hard root causes, the central
+mechanism) — never banned and never a default for hard, ordinary or routine. Finishing or follow-up nodes (compile,
+fix, test an existing design) are ordinary, never inherited as hard or deep.
 %(record)s
 """
 
@@ -161,14 +164,15 @@ def record_line():
     from . import models
     cls = {}
     for r in models.rows(store.read(models.table())):
-        c = re.findall(r"routine|ordinary|hard", r[2].lower())
+        c = re.findall(models.CLASS_RE, r[2].lower())
         len(c) == 1 and cls.setdefault(models.short(r[0]), c[0])
     by = {}
     for o in store.records("outcomes.jsonl"):
         w = o.get("model") if isinstance(o.get("model"), str) and o["model"].strip() else o.get("worker")
-        if o.get("verdict") in ("good", "bad") and isinstance(w, str) and (c := cls.get(models.short(w))):
+        c = (cls.get(models.short(w)) if isinstance(w, str) else None) or (o.get("class") if o.get("class") in models.CLASSES else None)
+        if o.get("verdict") in ("good", "bad") and c:
             by.setdefault(c, []).append(o["verdict"] == "good")
-    parts = ["%s %d/%d good" % (c, sum(by[c][-20:]), len(by[c][-20:])) if by.get(c) else "%s none judged yet" % c for c in CLASSES[:3]]
+    parts = ["%s %d/%d good" % (c, sum(by[c][-20:]), len(by[c][-20:])) if by.get(c) else "%s none judged yet" % c for c in models.CLASSES]
     return "record (last 20 judged per class): " + ", ".join(parts)
 
 
