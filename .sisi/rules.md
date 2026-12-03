@@ -17,3 +17,4 @@
 - sisi should occasionally automatically audit all the rules, especially the user rules, to see if any project-level rules snuck into there -- and the secondarily project rules to see if any are more broadly applicable to everything the user might work on even beyond that project. This should be a regular audit. The user never has to trigger this (or anything!) manually!!!! [owner 2026-12-01]
 - sisi's gates can't ever get in the way. They should be there to HELP. [owner 2026-11-25]
 - Move or rewrite stored data under one lock that every writer holds from read to commit; readers and session start never wait; read only bounded ordinary files, never links. [retro 2026-11-24]
+- In this repo, a brief that adds code says: if test_the_product_stays_small fails, report the line count and stop; never reflow or compress code you were not asked to change; the lead sets the cap to the measured count at the join [retro 2026-12-03 p55]
