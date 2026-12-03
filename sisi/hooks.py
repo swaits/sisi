@@ -289,7 +289,7 @@ def gate(p, for_subagent=False):
                 if not retro.unfinished(s):
                     retro.record(s, cwd, {}, sid)  # every check passed and nothing changed, or it was quick and alone: the work closes itself
             else:
-                reason = "" if models.waiting(s) else OPEN % "; ".join(unsaid) if unsaid else GATE if worked else FAILED % ", ".join(failed) if failed else ""
+                reason = "" if unsaid and models.waiting(s) else OPEN % "; ".join(unsaid) if unsaid else GATE if worked else FAILED % ", ".join(failed) if failed else ""
                 demand = bool(reason and not unsaid)
         reason = " ".join(x for x in (open_f, reason) if x)
         if reason and s.get("blocks", 0) < 2:
