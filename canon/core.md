@@ -132,6 +132,6 @@ known safe for it. Set how many build at once from measuring what each piece nee
 (CPU, memory, disk per checkout and build folder): never one unless a measurement says so. A brief names what
 its worker may create; remove that, unasked, when the piece merges or is dropped. Cleaning up is the answer to
 disk use, not fewer workers. Record a fault with `sisi fault "<what is wrong>"`; for a resource fault name the
-measured cause first, and never cut parallelism unless a measurement shows it caused it. With hooks, sisi
+measured cause first, and never cut parallelism unless a measurement blames it. With hooks, sisi
 shows open faults at every request and twice sends you back from ending a turn on one with no fix started or
 blocker named. A worker fixes what its brief covers and reports the rest. Never wait to be told.
