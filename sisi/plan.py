@@ -1,8 +1,4 @@
-"""The plan: a dependency graph of the pieces of one piece of work, recorded before anything is handed out.
-
-Each node says what it needs first, its own branch, the files it may change and its check; one join brings everything
-back. The hooks hold the lead to it: no delegation outside the plan or out of order, no turn ending while a node is
-ready and not started. The plan lives in the session state and closes with the piece of work."""
+"""The plan: a dependency graph of the pieces of one piece of work, recorded before anything is handed out."""
 import contextlib, fnmatch, hashlib, os, re, time
 from . import store
 
@@ -277,8 +273,7 @@ def for_pick(args, cwd=None):
 
 
 def attach(args, cwd=None):
-    """`sisi pick --node ID --started WORKER`: record that a job already running does this node (a worker continued with a
-    message, which no delegation hook sees). A pick made for the node is withdrawn; `sisi judge` closes it as any other."""
+    """Record that a job already running (continued with a message, which no hook sees) does a node; a pick for it is withdrawn."""
     from . import models
     if len(args) != 4 or args[2] != "--started" or not args[3].strip():
         return print('usage: sisi pick --node ID --started "<the running worker\'s model id, or a job id>"') or 1

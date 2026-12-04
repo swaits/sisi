@@ -1,7 +1,4 @@
-"""Where sisi keeps things, and the few file operations the rest uses.
-
-Three places: the product (this copy, never written at run time), the person's store (learned rules, the
-models table, the retro log; a git repository, so every change can be undone), and scratch (session state)."""
+"""Where sisi keeps things, and the few file operations the rest uses."""
 import contextlib, fcntl, hashlib, json, os, re, stat, subprocess
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))

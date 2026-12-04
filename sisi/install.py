@@ -1,8 +1,4 @@
-"""Wiring sisi into every agent tool on the machine, and putting a checked copy of the product in place.
-
-The tools are plain data in canon/harnesses.json: where each keeps its always-on instructions (the rulebook goes
-there) and, for the ones whose hooks have the same shape, its hooks file. Nothing is written for a tool that is
-not installed, and nothing is touched that sisi cannot edit safely: it is left alone and reported."""
+"""Wiring sisi into every agent tool on the machine, and putting a checked copy of the product in place."""
 import json, os, re, shutil, subprocess, sys, tempfile, time
 from . import models, rules, store
 
@@ -97,10 +93,6 @@ def _sync(path, wanted):
     return "wired" if wanted else "removed"
 
 
-def _hooks(h, d, mode):
-    return _sync(os.path.join(d, h["hooks"]["file"]), _entries(h) if mode == "add" else []) if h.get("hooks") else ""
-
-
 def _clean(h, d):
     """Take out what an older sisi left in this tool: its hook entries in a json file, or a file it generated."""
     done = []
@@ -162,7 +154,8 @@ def _apply(mode):
     book, bad = rules.build_rulebook() if mode == "add" else _book(), 0
     for h in _table():
         d = _dir(h)
-        steps = [("hooks", lambda: _hooks(h, d, mode)), ("old files", lambda: _clean(h, d))]
+        wire = lambda: _sync(os.path.join(d, h["hooks"]["file"]), _entries(h) if mode == "add" else []) if h.get("hooks") else ""
+        steps = [("hooks", wire), ("old files", lambda: _clean(h, d))]
         if h.get("rules"):
             steps.insert(0, ("rulebook", lambda: _rulebook(h, d, book, mode)))
         for label, step in steps if d else ():

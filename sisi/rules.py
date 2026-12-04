@@ -1,8 +1,4 @@
-"""Learned rules: what retros and the person add to the instructions.
-
-A rule is one line. It is in force as soon as it is added: rules for all of the person's work become the last
-section of the rulebook every session loads, and a project's rules live in `.sisi/rules.md` at its root.
-Now and then a cheap worker audits and organizes them. Store changes are committed and can be undone."""
+"""Learned rules: what retros and the person add to the instructions."""
 import contextlib, hashlib, json, os, re, shlex, time
 from . import store
 
@@ -305,11 +301,6 @@ def _fit(ls):
             keep.add(i)
             n, chars = n + 1, chars + len(ls[i])
     return [l for i, l in enumerate(ls) if _owner(l) or i in keep]
-
-
-def delivered(p):
-    """The newest rules that fit the budget, oldest first. The rest wait for organizing."""
-    return _fit(lines(p))
 
 
 def build_rulebook():
