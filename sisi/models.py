@@ -431,6 +431,7 @@ def pick(args, cwd=None, rand=None):
             clock(g[0]), g[1][:160] + ("…" if len(g[1]) > 160 else "")))
     from . import plan
     print(plan.record_line())
+    node or print(plan.REACH_LINE)
     also and print("this worker already runs node %s: judge with --node %s" % (", ".join(also), node))
     if node and sid:
         with store.session(sid) as s: print(plan.header(s["plan"], node))
