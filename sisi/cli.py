@@ -17,8 +17,8 @@ HELP = """sisi: a self-improvement loop for AI coding agents. README.md beside t
   sisi pick --node ID | routine|ordinary|hard|deep [--branch NAME]     the wheel gives one worker for one delegation
             [--review-of WORKER] [--not WORKER ...] [--limit MINUTES]
   sisi pick --node ID --started WORKER                     a job already running (sent a message) does this node
-  sisi judge WORKER good|bad|out WHY [--minutes N] [--newest] [--node ID | --chore ID]
-                                                           how it went; `out`: WHY is the provider's own message
+  sisi judge WORKER good|bad|floor|out WHY [--minutes N] [--newest] [--node ID | --chore ID]
+          floor: passed the check, no measured reach (merges, counts as bad); `out`: WHY is the provider's own message
   sisi judge WORKER extend MINUTES WHY                     give a running job more time
   sisi direct REASON                                       allow yourself more direct tool calls this turn
   sisi install | uninstall | doctor                        rulebook and hooks into the agent tools here; show them

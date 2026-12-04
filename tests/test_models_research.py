@@ -58,10 +58,6 @@ class ModelsResearch(unittest.TestCase):
                         CLAUDE_CONFIG_DIR=os.path.join(self.tmp, "claude"))
         for name in ("SISI_SESSION_ID", "CLAUDE_ENV_FILE", "XDG_DATA_HOME", "XDG_STATE_HOME", "CODEX_HOME", "CLAUDE_CODE_ENTRYPOINT"):
             self.env.pop(name, None)
-        hide = mock.patch.dict(os.environ)  # in-process calls read os.environ: the harness running this suite must not leak in
-        hide.start()
-        self.addCleanup(hide.stop)
-        os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)
         subprocess.run(["git", "init", "-q", self.data], check=True, capture_output=True, stdin=subprocess.DEVNULL)
 
     def in_process(self, fn, *args):
@@ -146,7 +142,8 @@ class ModelsResearch(unittest.TestCase):
         deep = "| fable | Anthropic | anthropic | host subagent `fable` | deep | flat | 5h: none; week: 50% sub-cap (https://example.test/c) | deepest | |\n"
         opus = "| opus | Anthropic | anthropic | host subagent `opus` | hard | flat | 5h: none; week: 10x Pro (https://example.test/c) | strong | |\n"
         self.assertEqual(self.record(HEAD + GO + HOST + opus + deep + FALL)[0], 0)  # same provider may hold hard and deep
-        offered(self.data, HEAD + GO + HOST + opus + deep + FALL)
+        from sisi import store  # in-process picks read the list under the harness this run is in, not "unknown"
+        shutil.copy(offered(self.data, HEAD + GO + HOST + opus + deep + FALL), os.path.join(self.data, "offered", store.harness() + ".txt"))
         twin = deep.replace("fable", "fable2")
         self.assertEqual(self.record(HEAD + GO + opus + deep + twin + FALL)[0], 1)  # two deep rows for one provider refused
         self.assertEqual(self.record(HEAD + GO + deep.replace("| deep |", "| hard, deep |") + FALL)[0], 1)  # multi-class refused
