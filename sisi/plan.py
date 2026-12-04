@@ -1,8 +1,4 @@
-"""The plan: a dependency graph of the pieces of one piece of work, recorded before anything is handed out.
-
-Each node says what it needs first, its own branch, the files it may change and its check; one join brings everything
-back. The hooks hold the lead to it: no delegation outside the plan or out of order, no turn ending while a node is
-ready and not started. The plan lives in the session state and closes with the piece of work."""
+"""The plan: a dependency graph of the pieces of one piece of work, recorded before anything is handed out."""
 import contextlib, fnmatch, hashlib, os, re, time
 from . import store
 
@@ -224,9 +220,8 @@ def run(args, cwd=None):
         why = why or check(nodes) or ("" if sid else "no session; run this from the agent's session")
         with store.session(sid) if sid else contextlib.nullcontext({}) as s:
             old, new = get(s) or {"nodes": [], "state": {}}, {n["id"]: n for n in nodes or []}
-            moved = [i for i, v in old["state"].items() if v.get("st") == "running" and (i not in new or (
-                new[i]["branch"], new[i]["files"]) != (node(old, i)["branch"], node(old, i)["files"]))]
-            why = why or (moved and "node %s is running: keep its id, branch and files in the new plan, or judge it first" % moved[0])
+            moved = [i for i, v in old["state"].items() if v.get("st") == "running" and (i not in new or new[i]["branch"] != node(old, i)["branch"])]
+            why = why or (moved and "node %s is running: keep its id and branch in the new plan, or judge it first" % moved[0])
             if why:
                 return print("sisi plan: %s. Nothing was recorded." % why) or 1
             keep = {i for i, v in old["state"].items() if v.get("st") == "running" or node(old, i) == new.get(i)}
@@ -275,6 +270,30 @@ def for_pick(args, cwd=None):
            else "node %s is not ready (%s)" % (i, why_not(p, i)) if i not in ready(p) else "")
     if why: return print("sisi pick: %s." % why) or (None, None)
     return [n["cls"]] + args[2:] + ["--branch", n["branch"]], i
+
+
+def attach(args, cwd=None):
+    """Record that a job already running (continued with a message, which no hook sees) does a node; a pick for it is withdrawn."""
+    from . import models
+    if len(args) != 4 or args[2] != "--started" or not args[3].strip():
+        return print('usage: sisi pick --node ID --started "<the running worker\'s model id, or a job id>"') or 1
+    if for_pick(args[:2], cwd)[1] is None: return 1
+    hits = models.named(args[3])
+    i, w = args[1], models.short(hits[0][0] if len(hits) == 1 else args[3])
+    with store.session(store.current_session(cwd)) as s:
+        q = s["pending"] if isinstance(s.get("pending"), dict) else {}
+        for other, picks in q.items():
+            for m in [m for m in picks if isinstance(m, dict) and m.get("node") == i]:
+                picks.remove(m)
+                other in s.get("picked", []) and s["picked"].remove(other)
+        s["pending"] = {**q, w: q.get(w, []) + [{"node": i, "branch": node(get(s), i)["branch"]}]}
+        s.setdefault("picked", []).insert(0, w)
+        models.claim(s, w, node=i)  # from here on it is a delegation like one the hooks saw
+        s["delegations_since"] = s.get("delegations_since", 0) + 1
+        s.pop("paused", None)
+        start(s, i, w, s["starts"][w][-1])
+    print('node %s is running on %s. When it reports: `sisi judge %s good|bad|out "<why>" --node %s`' % (i, w, w, i))
+    return 0
 
 
 def header(p, i):

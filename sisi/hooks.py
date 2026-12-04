@@ -1,7 +1,4 @@
-"""The hooks the agent tool calls: session start, each request, before each tool call, end of turn.
-
-Session start loads what was learned. The tool hook counts what the lead does itself and reminds it when it
-should be delegating. The end-of-turn hook forces the retro when work was done."""
+"""The hooks the agent tool calls: session start, each request, before each tool call, end of turn."""
 import json, os, re, sys, time
 from . import models, rules, store
 
