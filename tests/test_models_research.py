@@ -58,6 +58,10 @@ class ModelsResearch(unittest.TestCase):
                         CLAUDE_CONFIG_DIR=os.path.join(self.tmp, "claude"))
         for name in ("SISI_SESSION_ID", "CLAUDE_ENV_FILE", "XDG_DATA_HOME", "XDG_STATE_HOME", "CODEX_HOME", "CLAUDE_CODE_ENTRYPOINT"):
             self.env.pop(name, None)
+        hide = mock.patch.dict(os.environ)  # in-process calls read os.environ: the harness running this suite must not leak in
+        hide.start()
+        self.addCleanup(hide.stop)
+        os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)
         subprocess.run(["git", "init", "-q", self.data], check=True, capture_output=True, stdin=subprocess.DEVNULL)
 
     def in_process(self, fn, *args):

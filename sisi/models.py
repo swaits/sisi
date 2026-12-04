@@ -2,7 +2,7 @@
 
 A research worker writes it, the lead reads it to route, and `sisi judge` adds how each delegation went so the
 next research knows. The table is plain text a person can read and correct."""
-import json, math, os, re, sys, time
+import datetime, json, math, os, re, sys, time
 from . import rules, store
 
 ASK_FRESH = ("which providers and models from the shipped baseline table below are usable on this machine, how to call each, and what each costs here; map them to whatever providers this user has",
@@ -273,32 +273,63 @@ def waiting(s):
     return isinstance(s.get("starts"), dict) and any(isinstance(v, list) and v for v in s["starts"].values())
 
 
-OUT = 6 * 3600  # a worker judged `out` sits out this long, then the wheel tries it again: 24 h / 6 h = at most 4 tries a day
+OUT = 6 * 3600  # a worker judged `out` with no reset stated sits out this long, then the wheel tries it again: 24 h / 6 h = at most 4 tries a day
 clock = lambda t: time.strftime("%m-%d %H:%M", time.localtime(t))
 SINCE = "out since %s, back on the wheel at %s"
 
 
-def outs(log, now=None):
-    """{worker: (since, why)}: each worker last said to be out, and when: an `out` verdict in the log says it, and any
-    later verdict takes it back. A time OUT or more ahead of `now` is a wrong clock and says nothing."""
-    last, now = {}, now or time.time()
+RESET = r"(?i)\b(?:resets?|try again|retry)"
+STAMP = RESET + r"(?:\s+(?:at|on|after))?[\s:]+(\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?)"
+UNIT = r"(\d+)\s*(days?|hours?|hrs?|minutes?|mins?|seconds?|secs?|d|h|m|s)(?![a-z])"
+SPAN = RESET + r"\s+(?:in|after)\s+((?:%s[\s,]*(?:and\s+)?)+)" % UNIT
+LONGEST = 35 * 86400  # no allowance window is longer than a month: a reset stated further off is misread
+
+
+def stated(why, said):
+    """The time the provider's message says the limit resets, or None. A span counts from `said`, when it was recorded."""
+    until = None
+    if m := re.search(STAMP, why):
+        try: until = datetime.datetime.fromisoformat(m.group(1).replace("Z", "+00:00")).timestamp()
+        except ValueError: pass
+    elif m := re.search(SPAN, why):
+        until = said + sum(int(n) * {"d": 86400, "h": 3600, "m": 60, "s": 1}[u[0].lower()] for n, u in re.findall("(?i)" + UNIT, m.group(1)))
+    return until if until and said < until <= said + LONGEST else None
+
+
+def outs(log, now=None, pool=None):
+    """{worker: (since, why, until)}: each worker that is or was last said to be out: an `out` verdict in the log says it
+    for the worker and every other on its plan (`pool`, from `pools`), until the reset its message states, else for OUT;
+    a later good or bad verdict takes that worker back. A time OUT or more ahead of `now` is a wrong clock and says nothing."""
+    last, now, pool = {}, now or time.time(), pool or {}
     for o in log:
         try:
             t = time.mktime(time.strptime(o["ts"], "%Y-%m-%dT%H:%M:%S"))
-            t - now < OUT and last.__setitem__(short(o["model"] if isinstance(o.get("model"), str) and o["model"] else o["worker"]), (t, o.get("verdict"), str(o.get("why") or "")))
+            w, verdict, why = short(o["model"] if isinstance(o.get("model"), str) and o["model"] else o["worker"]), o.get("verdict"), str(o.get("why") or "")
         except (KeyError, TypeError, ValueError):
-            pass  # a damaged line is no verdict
-    return {w: (t, why) for w, (t, verdict, why) in last.items() if verdict == "out"}
+            continue  # a damaged line is no verdict
+        if t - now >= OUT: continue
+        if verdict != "out":
+            last.pop(w, None)
+            continue
+        until = stated(why, t)
+        for x in [w] + [x for x, p in pool.items() if x != w and p == pool.get(w)]:  # a message with no reset shortens no stated one
+            last[x] = (t, why if x == w else "%s, on the same plan: %s" % (w, why), until or max(t + OUT, last[x][2] if x in last else 0))
+    return last
 
 
-def away(): return outs(store.records("outcomes.jsonl"), time.time())
+def pools():
+    """{worker: provider}: the plan each worker draws on, as the models table and the wheel group them."""
+    return {short(r[0]): pkey(r[7]) for r in rows(store.read(table()) + "\n" + wheel()[0]) if pkey(r[7])}
+
+
+def away(): return outs(store.records("outcomes.jsonl"), time.time(), pools())
 
 
 def out(r, skip, bad, gone, now):
     """Why this worker is off the wheel, "" when it is on: excluded, the maker of the work under review, or out."""
-    since = gone.get(short(r[0]))
+    gone = gone.get(short(r[0]))
     return ("excluded" if short(r[0]) in skip else "same maker as the work under review" if maker(r) == bad
-            else SINCE % (clock(since[0]), clock(since[0] + OUT)) if since and now - since[0] < OUT else "")
+            else SINCE % (clock(gone[0]), clock(gone[2])) if gone and now < gone[2] else "")
 
 
 def median(v):
@@ -362,7 +393,7 @@ def choose(text, cls, skip=(), review=None, rand=None, speed=None, gone=None, no
     times its speed: the fastest candidate's median minutes over its own, cubed, at least 0.02 (1 with no timed jobs),
     times its quality factor over its last 10 good/bad outcomes ((good+1)/(n+1), so no bad runs keeps weight 1),
     times its provider's share of plan left (`share`, from `shares`: at least FLOOR), so no plan runs dry early.
-    A worker last said out less than OUT seconds ago (`gone`, from `outs`) is not on the wheel."""
+    A worker that is still out (`gone`, from `outs`) is not on the wheel."""
     table_rows, gone, now = rows(text), gone or {}, now or time.time()
     bad = next((maker(r) for r in table_rows if short(r[0]) == short(review)), None) if review else None
     left = [r for r in table_rows if r[2].strip().lower() == cls and not out(r, skip, bad, gone, now)]
@@ -385,6 +416,7 @@ def pick(args, cwd=None, rand=None):
     node = None
     if args[:1] == ["--node"]:  # the class and branch come from the plan node
         from . import plan
+        if "--started" in args: return plan.attach(args, cwd)
         args, node = plan.for_pick(args, cwd)
         if node is None: return 1
     cls, skip, review, limit, branch, i = (args[0] if args and args[0] in CLASSES else None), set(), None, None, None, 1
@@ -396,7 +428,8 @@ def pick(args, cwd=None, rand=None):
         else: cls = None
         i += 2
     if not cls:
-        print("usage: sisi pick routine|ordinary|hard|deep [--review-of WORKER] [--not WORKER ...] [--limit MINUTES] [--branch NAME]")
+        print("usage: sisi pick routine|ordinary|hard|deep [--review-of WORKER] [--not WORKER ...] [--limit MINUTES] [--branch NAME]\n"
+              "       sisi pick --node ID [--review-of WORKER] [--not WORKER ...] [--limit MINUTES] | sisi pick --node ID --started WORKER")
         return 1
     text, why = wheel()
     if why: return print("sisi pick: %s: %s" % (why, "run `sisi models offered < FILE` and hand the printed `models offered` chore to any model the host offers." if why == "no offered model has a row" else REFRESH)) or 1
@@ -412,7 +445,7 @@ def pick(args, cwd=None, rand=None):
     if not r:
         bad = next((maker(x) for x in rows(text) if short(x[0]) == short(review)), None)
         again = {"routine": " Choose again from ordinary.", "ordinary": " Choose again from hard.", "deep": " Choose again from hard."}.get(picked_cls, "")
-        first = min((gone[short(x[0])][0] + OUT for x in mine if out(x, skip, bad, gone, now).startswith("out since")), default=None)
+        first = min((gone[short(x[0])][2] for x in mine if out(x, skip, bad, gone, now).startswith("out since")), default=None)
         print(("sisi pick: every worker of class %s is out or excluded: %s." % (picked_cls, "; ".join(
             "%s (%s)" % (x[0], out(x, skip, bad, gone, now)) for x in mine)) if mine
                else "sisi pick: the models table has no worker of class %s." % picked_cls)
@@ -512,6 +545,14 @@ def sync_late(s, cwd, sid, add=True):
     except OSError: pass
 
 
+def named(name):
+    """The rows a worker's name means: those with that id, else those it names shortly. A worker's wheel row wins over its
+    table row (the list is the truth), and is counted once."""
+    wrows = rows(wheel()[0])
+    trows = wrows + [r for r in rows(store.read(table())) if short(r[0]) not in {short(x[0]) for x in wrows}]
+    return [r for r in trows if short(r[0]) == short(name)] or [r for r in trows if claim({"picked": [short(r[0])]}, name, True)]
+
+
 def judge(args, cwd=None):
     """`sisi judge WORKER good|bad|out "<why>" [--minutes N] [--newest] [--node ID | --chore ID] | extend MINUTES "<why>" [--newest] [--node ID | --chore ID]`.
     Without --node/--chore a verdict closes the worker's oldest open job (--newest: its newest); with --node, the job that runs that
@@ -533,9 +574,7 @@ def judge(args, cwd=None):
             or (node is not None and not re.fullmatch(r"[a-z0-9-]{1,30}", node)) or chore == "" or (node is not None and chore is not None):
         print('usage: sisi judge WORKER good|bad|out "<what it did well or badly, or the provider\'s message when it hit a limit, in a sentence>" [--minutes N] [--newest] [--node ID | --chore ID] | extend MINUTES "<reason, 3+ words>" [--newest] [--node ID | --chore ID]')
         return 1
-    wrows = rows(wheel()[0])  # a worker's wheel row wins over its table row (the list is the truth), and is counted once
-    trows = wrows + [r for r in rows(store.read(table())) if short(r[0]) not in {short(x[0]) for x in wrows}]
-    hits = [r for r in trows if short(r[0]) == short(args[0])] or [r for r in trows if claim({"picked": [short(r[0])]}, args[0], True)]
+    hits = named(args[0])
     sid, ohits = store.current_session(cwd), []
     if not hits and sid:
         try: st = json.loads(store.read(store._session_path(sid)) or "{}")
@@ -616,8 +655,8 @@ def run(args, cwd=None):
         if text:
             print("\n(researched %d days ago)" % age_days())
             gone, now, listed = away(), time.time(), {short(r[0]) for r in rows(text)}
-            if sitting := sorted((t, w) for w, (t, _) in gone.items() if w in listed and now - t < OUT):
-                print("\nOff the wheel now:\n" + "\n".join("%s: %s" % (w, SINCE % (clock(t), clock(t + OUT))) for t, w in sitting))
+            if sitting := sorted((t, w, u) for w, (t, _, u) in gone.items() if w in listed and now < u):
+                print("\nOff the wheel now:\n" + "\n".join("%s: %s" % (w, SINCE % (clock(t), clock(u))) for t, w, u in sitting))
             if use := plan_use(text, cwd, now):
                 print("\nPlan use by sisi's own delegations (an estimate; the plan's own usage page is exact):\n" + "\n".join(
                     "%s: %s" % (p, ", ".join("%s %d%%" % (w, round(100 * x)) for w, x in u.items())) for p, u in sorted(use.items())))

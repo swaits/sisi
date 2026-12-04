@@ -38,12 +38,15 @@ Delegation
                                    a node you did yourself (the join) is done; or reopen a node
   sisi chore show ID               print the chore brief under this one-time id; delegate just its first line plus "Run `sisi chore show <id>` and do what it says"
   sisi pick --node ID [--review-of WORKER] [--not WORKER ...] [--limit MINUTES]
+  sisi pick --node ID --started WORKER
+                                   record that a job already running (a worker you sent a message) does this node
   sisi pick routine|ordinary|hard|deep [--review-of WORKER] [--not WORKER ...] [--limit MINUTES] [--branch NAME]
                                    the wheel gives you one worker for a ready plan node (or of a class, for a
                                    `sisi chore:` brief); one pick, one delegation
   sisi judge WORKER good|bad|out WHY | extend MINUTES WHY [--newest] [--node ID | --chore ID]
                                    how a delegation went (`out` with the provider's own message when it hit a
-                                   limit: sisi tries it again by itself), or give a running job more time;
+                                   limit: its whole plan is off until the reset the message states, else 6 h, and
+                                   sisi tries it again by itself), or give a running job more time;
                                    --node ID or --chore ID names the job itself when a worker runs several
   sisi direct REASON               allow yourself more direct tool calls this turn, with the reason
 
