@@ -41,10 +41,11 @@ Delegation
   sisi pick routine|ordinary|hard [--review-of WORKER] [--not WORKER ...] [--limit MINUTES] [--branch NAME]
                                    the wheel gives you one worker for a ready plan node (or of a class, for a
                                    `sisi chore:` brief); one pick, one delegation
-  sisi judge WORKER good|bad|out WHY | extend MINUTES WHY [--newest] [--node ID | --chore ID]
+  sisi judge WORKER good|bad|floor|out WHY | extend MINUTES WHY [--newest] [--node ID | --chore ID]
                                    how a delegation went (`out` with the provider's own message when it hit a
                                    limit: sisi tries it again by itself), or give a running job more time;
                                    --node ID or --chore ID names the job itself when a worker runs several
+                                   floor: passed the check, no measured reach; it merges but counts as bad on the wheel
   sisi direct REASON               allow yourself more direct tool calls this turn, with the reason
 
 Setting up
