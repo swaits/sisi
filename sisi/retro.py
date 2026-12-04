@@ -159,12 +159,22 @@ def rulebook(cwd):
     return {"hash": hashlib.sha256(t.encode()).hexdigest()[:12], "chars": len(t), "lines": len(rules._parse(t))}
 
 
+def unfinished(s):
+    """Why this piece of work is still open (a check without a verdict, a plan node running), or ""."""
+    from . import plan
+    unsaid = [str(i) for i, c in enumerate((s.get("done") or {}).get("checks") or [], 1) if not c["verdict"]]
+    busy = [n["id"] for n in p["nodes"] if plan.st(p, n["id"]) == "running"] if (p := plan.get(s)) else []
+    return "; ".join(["checks %s have no verdict" % ", ".join(unsaid)] * bool(unsaid) + ["nodes %s are running" % ", ".join(busy)] * bool(busy))
+
+
 def record(s, cwd, opt, sid=None):
-    """Append one record for the piece of work in this session state, and begin the next one."""
-    d, now, dem = s.get("done") or {}, time.time(), s.get("retro_demanded")
+    """Append one record. Finished work is closed and the next piece begins; open work keeps its done, plan, jobs and counts (returns why)."""
+    d, now, dem, left = s.get("done") or {}, time.time(), s.get("retro_demanded"), unfinished(s)
     entry = dict(opt, ts=time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(now)),
                  project=os.path.basename(store.project_root(cwd)), unit=counts(s, cwd),
                  goal=d.get("goal", ""), workers=s.get("workers_since", []), rules=rulebook(cwd))
+    if left:
+        entry["open"] = entry.pop("unit") and True  # not a piece of work of its own: the trend counts it once, when it closes
     if d:
         entry["done"] = d
     if sid:
@@ -175,10 +185,12 @@ def record(s, cwd, opt, sid=None):
     store.append(log, json.dumps(entry, sort_keys=True))
     if not store.commit("retro recorded", log):
         print("sisi: retro saved, but store git commit failed (%s)." % store.GIT_ERROR)
-    s["snapshot"], s["changed"], s["retro_at"] = store.snapshot(cwd), False, now
-    for key in ("prompts_since", "direct_since", "delegations_since", "reasons_since", "workers_since", "done", "paused",
-                "fails_since", "picked", "starts", "pending", "meta", "reminded", "retro_demanded", "began", "plan"):
+    if not left:
+        s["snapshot"], s["changed"], s["retro_at"] = store.snapshot(cwd), False, now
+    for key in ("paused", "retro_demanded") + (() if left else ("prompts_since", "direct_since", "delegations_since", "reasons_since", "workers_since",
+                "done", "fails_since", "picked", "starts", "pending", "meta", "reminded", "began", "plan")):
         s.pop(key, None)
+    return left
 
 
 def done(args, cwd=None):
@@ -272,6 +284,7 @@ def run(args, cwd=None):
                          if plines else "\nknown problems: none yet.\nRe-run with --problem \"<new problem name>\"."))
             return 1
     opt.update({"term": term, "problem": prob["name"]} if kind == "gap" else {"term": term, "better": clean(better)} if kind == "no-gap" else {})
+    left = ""
     if sid:
         with store.session(sid) as s:
             if kind == "no-gap" and any(c["verdict"] == "fail" for c in (s.get("done") or {}).get("checks", [])):
@@ -282,7 +295,7 @@ def run(args, cwd=None):
             if kind == "later":
                 s["paused"] = True
             else:
-                record(s, cwd, opt, sid)
+                left = record(s, cwd, opt, sid)
     elif kind != "later":
         record({}, cwd, dict(opt, scope=scope) if kind == "gap" else opt)
     if kind == "gap":
@@ -319,4 +332,5 @@ def run(args, cwd=None):
     else:
         print("recorded." if kind == "no-gap" else "noted: the retro waits until this work ends.")
         scope and print("(--level goes only with --gap; it was ignored.)")
+    left and print("sisi retro: the work stays open (%s): done and the plan are kept. It closes with a retro once every check has a verdict and no node runs." % left)
     return 0

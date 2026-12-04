@@ -28,8 +28,12 @@ Find out %(intro)s, and write the personal table an engineering lead will route 
    quotes the provider's own published allowance or price for that model with the plan/pricing page URL (or
    "measured: ..." from our record), and its quota windows exactly as `5h: N req; week: N req; month: N req` (`req`
    only when N counts requests; else name the unit). sisi spreads delegations by these so no plan runs dry early.
-   Among models that truly perform at a class, keep the one whose allowance goes furthest (flat plan: most requests
-   per window; per use: lowest cost per benchmark task): at most one row per provider per class; drop the rest.
+   Most efficient means cheapest among models within one point of the class's best score, so a tie never goes to the
+   dearer model. Among them keep the one whose allowance goes furthest (flat plan: most requests per window; per use:
+   lowest cost per benchmark task): at most one row per provider per class; drop the rest. The dearest tier is its own
+   class, deep: the lead picks it on purpose for the hardest jobs that need the most deep thought and highest
+   intelligence (novel design, hard root causes, the central mechanism); it is never banned and never a default for
+   hard, ordinary or routine.
    Notes hold `usage: <the read-only command or page that shows current usage>` where one exists.
 4. %(step4)s
 5. What the person has said, below, stands exactly and outranks all of this: it is not yours to change.
@@ -38,9 +42,11 @@ Answer with exactly this and nothing else. First a markdown table of at most 40 
 per class, ordered within each class most efficient first (the wheel weights by row order), with these columns:
 | worker | provider | maker | how to call it | use for | cost | efficiency | good at, bad at | notes |
 "provider" names the account or plan as the person knows it. "maker" is the company or lab that trained the model, lower case, one word. "use for" is exactly one of: routine,
-ordinary, hard. It is the model's capability class, not a list of tasks it could do. Routine is the small, fast,
+ordinary, hard, deep. It is the model's capability class, not a list of tasks it could do. Routine is the small, fast,
 cheap tier (the level of a maker's smallest current model); ordinary is the mid tier (a maker's main everyday
-model); hard is the top tier (a maker's strongest model). Place each model by comparing it with its peers from
+model); hard is the top everyday tier (a maker's strong model for judgement and design); deep is the dearest tier for
+the hardest jobs needing the most deep thought and highest intelligence (never a default for hard, ordinary or routine).
+Place each model by comparing it with its peers from
 other makers (benchmarks and the maker's own positioning), so that every class holds models of like strength from
 several makers. A model that seems to fit two classes goes in the lower one only if it truly performs at that
 level, never in both. "how to call it" is exact: the host delegation tool's provider and model id (T3 Code's
@@ -69,7 +75,7 @@ You are a worker. Do this task yourself; do not delegate it further.
 Below is the host's raw list of the models it offers, and the researched table. Write one table row per offered model (at most 80)
 in the table's columns (| worker | provider | maker | how to call it | use for | cost | efficiency | good at, bad at | notes |). A known model: copy
 its row, with "how to call it" replaced by the exact dispatch from the list. An unknown model: a provisional row (provider, maker, use for
-exactly one of routine|ordinary|hard as a guess, the dispatch, notes starting `new: <one-line reason for the class>`). Skip any provider the list marks
+exactly one of routine|ordinary|hard|deep as a guess, the dispatch, notes starting `new: <one-line reason for the class>`). Skip any provider the list marks
 disabled or unable to run child tasks. An id like default that names no specific model is never a row. Never invent an id: each worker id must appear verbatim in the list and in its dispatch. Write the table to a
 file and run `sisi models offered --record FILE`.
 
@@ -147,6 +153,8 @@ def stale(mark=None):
     return ("sisi: a delegation named `%s`, which the models table does not list. " % who + ASK) if who and not known(store.read(table()) + "\n" + wtext, who) else ""
 
 
+CLASSES = ("routine", "ordinary", "hard", "deep")
+CLASS_RE = r"\b(?:routine|ordinary|hard|deep)\b"
 KEYS = ("worker", "how", "use", "cost", "good", "notes", "maker", "provider", "efficiency")  # a column is known by its header's first word
 LAUNCHERS = {"python", "python3", "bash", "sh", "zsh", "cd", "env", "npx", "npm", "node", "uv", "uvx", "make", "ssh",
              "git", "docker", "sudo"}
@@ -164,7 +172,7 @@ def rows(text):
     return out
 
 
-def usable(text): return any(re.search(r"routine|ordinary|hard", r[2].lower()) for r in rows(text))
+def usable(text): return any(re.search(CLASS_RE, r[2].lower()) for r in rows(text))
 
 
 first = lambda cell: (str(cell).split() or [""])[0]  # a worker's id as its row writes it: it must appear so in the host's list
@@ -373,13 +381,13 @@ def choose(text, cls, skip=(), review=None, rand=None, speed=None, gone=None, no
 
 
 def pick(args, cwd=None, rand=None):
-    """`sisi pick routine|ordinary|hard [--review-of WORKER] [--not WORKER ...] [--limit MINUTES] [--branch NAME]`: the wheel gives one worker."""
+    """`sisi pick routine|ordinary|hard|deep [--review-of WORKER] [--not WORKER ...] [--limit MINUTES] [--branch NAME]`: the wheel gives one worker."""
     node = None
     if args[:1] == ["--node"]:  # the class and branch come from the plan node
         from . import plan
         args, node = plan.for_pick(args, cwd)
         if node is None: return 1
-    cls, skip, review, limit, branch, i = (args[0] if args and args[0] in ("routine", "ordinary", "hard") else None), set(), None, None, None, 1
+    cls, skip, review, limit, branch, i = (args[0] if args and args[0] in CLASSES else None), set(), None, None, None, 1
     while cls and i < len(args):
         if args[i] == "--not" and i + 1 < len(args): skip.add(short(args[i + 1]))
         elif args[i] == "--review-of" and i + 1 < len(args): review = args[i + 1]
@@ -388,27 +396,30 @@ def pick(args, cwd=None, rand=None):
         else: cls = None
         i += 2
     if not cls:
-        print("usage: sisi pick routine|ordinary|hard [--review-of WORKER] [--not WORKER ...] [--limit MINUTES] [--branch NAME]")
+        print("usage: sisi pick routine|ordinary|hard|deep [--review-of WORKER] [--not WORKER ...] [--limit MINUTES] [--branch NAME]")
         return 1
     text, why = wheel()
     if why: return print("sisi pick: %s: %s" % (why, "run `sisi models offered < FILE` and hand the printed `models offered` chore to any model the host offers." if why == "no offered model has a row" else REFRESH)) or 1
     mine = [r for r in rows(text) if r[2].strip().lower() == cls]
+    picked_cls = "hard" if cls == "deep" and not mine else cls
+    if picked_cls != cls:
+        mine = [r for r in rows(text) if r[2].strip().lower() == picked_cls]
     if review is not None and not any(short(r[0]) == short(review) for r in rows(text)):
         print("sisi pick: %r is not a worker in the models table; --review-of names the worker whose work is reviewed." % review)
         return 1
     (speed, qual, tried), gone, now = track(), away(), time.time()
-    r = choose(text, cls, skip, review, rand, speed=speed, gone=gone, now=now, quality=qual, share=shares(plan_use(text, cwd, now)), tried=tried)
+    r = choose(text, picked_cls, skip, review, rand, speed=speed, gone=gone, now=now, quality=qual, share=shares(plan_use(text, cwd, now)), tried=tried)
     if not r:
         bad = next((maker(x) for x in rows(text) if short(x[0]) == short(review)), None)
-        again = {"routine": " Choose again from ordinary.", "ordinary": " Choose again from hard."}.get(cls, "")
+        again = {"routine": " Choose again from ordinary.", "ordinary": " Choose again from hard.", "deep": " Choose again from hard."}.get(picked_cls, "")
         first = min((gone[short(x[0])][0] + OUT for x in mine if out(x, skip, bad, gone, now).startswith("out since")), default=None)
-        print(("sisi pick: every worker of class %s is out or excluded: %s." % (cls, "; ".join(
+        print(("sisi pick: every worker of class %s is out or excluded: %s." % (picked_cls, "; ".join(
             "%s (%s)" % (x[0], out(x, skip, bad, gone, now)) for x in mine)) if mine
-               else "sisi pick: the models table has no worker of class %s." % cls)
+               else "sisi pick: the models table has no worker of class %s." % picked_cls)
               + (" The first is back on the wheel at %s." % clock(first) if first is not None else "") + again)
         return 1
     for x in rows(text):
-        if len(re.findall(r"routine|ordinary|hard", x[2].lower())) > 1:
+        if len(re.findall(CLASS_RE, x[2].lower())) > 1:
             print("%s is in more than one class and is on no wheel: rebuild the table" % short(x[0]))
     sid, also = store.current_session(cwd), []
     if sid:
@@ -422,6 +433,8 @@ def pick(args, cwd=None, rand=None):
             q = s["pending"] if isinstance(s.get("pending"), dict) else {}
             s["pending"] = {**q, w: (q[w] if isinstance(q.get(w), list) else []) + [{"limit": limit, "branch": branch, "node": node}]}  # one entry per pick, claimed in order
     print("worker: %s (model id: %s)\nstart it with the host's delegation tool; one pick buys one delegation" % (r[0], short(r[0])))
+    if picked_cls != cls:
+        print("fallback: no deep worker in the models table; picked from hard")
     print("how to call it: " + r[1])
     print("good at, bad at: %s\nnotes: %s" % (r[4], r[5]))
     t = speed.get(short(r[0]))
@@ -472,8 +485,8 @@ def research_record(answer_file):
         if key in seen:
             return "keep at most one row per provider per class, the most efficient: %s and %s are both %s at %s" % (seen[key], r[0], r[2].strip(), r[7])
         seen[key] = r[0]
-        if len(re.findall(r"routine|ordinary|hard", r[2].lower())) != 1:
-            return "each row's \"use for\" must name exactly one of routine, ordinary or hard: | %s |" % " | ".join(r[:6])
+        if len(re.findall(CLASS_RE, r[2].lower())) != 1:
+            return "each row's \"use for\" must name exactly one of routine, ordinary, hard or deep: | %s |" % " | ".join(r[:6])
     if len(lines) > 42 or len(text) > 12000:
         return "the answer is too long (at most 40 rows and 12,000 characters)"
     if shared and ("|" not in shared or not _shared_date(shared)[0]):
@@ -584,6 +597,8 @@ def judge(args, cwd=None):
     rec = {"ts": iso(now), "ended": iso(now), "worker": args[0], "model": model, "verdict": args[1],
            "why": retro.clean(args[2]), "project": os.path.basename(store.project_root(cwd)),
            "project_key": store.project_key(cwd)}
+    cls_hit = re.findall(CLASS_RE, hits[0][2].lower()) if len(hits) == 1 else []
+    if len(cls_hit) == 1: rec["class"] = cls_hit[0]
     if sid: rec["session_id"] = sid
     if began is not None: rec["started"] = iso(began)
     if minutes: rec["minutes"] = minutes
@@ -627,7 +642,7 @@ def run(args, cwd=None):
         return plan.issue("models offered", OFFERED % (store.read(table()).rstrip() or "(none yet)", raw), cwd) or 0
     if len(args) == 3 and args[:2] == ["offered", "--record"]:
         raw, text = store.read(offered("txt")).partition("\n")[2], store.read(args[2])
-        bad = [r[0] for r in rows(text) if not (_has(raw, first(r[0])) and _has(r[1].lower(), short(r[0])) and len(re.findall(r"routine|ordinary|hard", r[2].lower())) == 1)]
+        bad = [r[0] for r in rows(text) if not (_has(raw, first(r[0])) and _has(r[1].lower(), short(r[0])) and len(re.findall(CLASS_RE, r[2].lower())) == 1)]
         if not raw.strip() or not rows(text) or bad or len(rows(text)) > 80:
             return print("sisi models: %s. Nothing was changed." % ("needs the list first (`sisi models offered < FILE`) and 1 to 80 rows" if not raw or not rows(text) or len(rows(text)) > 80 else "not in the list verbatim, in the how-to-call cell, or not one class: " + ", ".join(bad))) or 1
         with store.lock("models"):

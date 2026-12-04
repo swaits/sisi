@@ -59,7 +59,7 @@ stop and change approach: narrow it, use another worker, or ask. Never buy speed
 
 You own the outcome but are the dearest model: delegate reading, searching, measuring, building, testing,
 research, first reviews and a brief's fact-finding; keep your context for intent, design, judgement and the
-final call. Class each piece (routine, ordinary, hard) by total cost: your specifying, the work, the redo.
+final call. Class each piece (routine, ordinary, hard, deep) by total cost: your specifying, the work, the redo.
 Near-free routine models take anything exactly specified (files, change, a deciding check) and keep being
 tried on it; judgement and design go to hard: a cheap job redone is waste. Plan first: `sisi plan brief` goes
 to a hard worker; `sisi plan --record FILE` keeps the graph: many small exact nodes (class, needs, branch,
@@ -69,7 +69,12 @@ of models the host's delegation tool can start; hand its brief to a routine work
 pick --node ID` spins the wheel over that class among models the host offers (new ones tried at once) and
 gives a worker and brief header with the reach; dispatch all ready nodes in one message. sisi refuses a
 handoff outside the plan, out of order or unpicked. The wheel keeps the most efficient model per provider and
-class and spreads load so no quota runs out. A review goes to another maker than the author (`--review-of
+class and spreads load so no quota runs out. Most efficient means cheapest among models within one point of
+the class's best score, so a tie never goes to the dearer model. The dearest tier is its own class, deep: the
+lead picks it on purpose for the hardest jobs that need the most deep thought and highest intelligence (novel
+design, hard root causes, the central mechanism); it is never banned and never a default for hard, ordinary or
+routine. Finishing or follow-up nodes (compile, fix, test an existing design) are ordinary, never inherited as
+hard or deep. A review goes to another maker than the author (`--review-of
 WORKER`). Start workers with the host's delegation tool, never a worker's command line. Brief a worker as a
 peer starting cold: the outcome, what is known and ruled out, what done is, the files it may change, what it
 may create, a time limit (`--limit MINUTES`); at the limit it stops and reports what is proven, failed and not
