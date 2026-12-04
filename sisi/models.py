@@ -305,7 +305,7 @@ def track():
     for o in store.records("outcomes.jsonl"):
         w = short(o["model"] if isinstance(o.get("model"), str) and o["model"].strip() else o["worker"] if isinstance(o.get("worker"), str) else "")
         if w and o.get("verdict") == "good" and type(o.get("minutes")) is int and 0 < o["minutes"] <= 10000: sp.setdefault(w, []).append(o["minutes"])
-        if w and o.get("verdict") in ("good", "bad"): ql.setdefault(w, []).append(o["verdict"] == "good"); n[w] = n.get(w, 0) + 1
+        if w and o.get("verdict") in ("good", "bad", "floor"): ql.setdefault(w, []).append(o["verdict"] == "good"); n[w] = n.get(w, 0) + 1
     return {w: v[-10:] for w, v in sp.items()}, {w: (sum(v[-10:]) + 1) / (len(v[-10:]) + 1) for w, v in ql.items()}, n
 
 
@@ -516,9 +516,9 @@ def judge(args, cwd=None):
         i = args.index("--chore")
         chore, args = (args[i + 1:i + 2] or [""])[0].lower(), args[:i] + args[i + 2:]
     ext = len(args) == 4 and args[1] == "extend" and minutes is None and re.fullmatch(r"[1-9]\d{0,3}|10000", args[2])
-    if not args or not args[0].strip() or not (ext or (len(args) == 3 and args[1] in ("good", "bad", "out") and minutes != 0)) or len(args[-1].split()) < 3 \
+    if not args or not args[0].strip() or not (ext or (len(args) == 3 and args[1] in ("good", "bad", "floor", "out") and minutes != 0)) or len(args[-1].split()) < 3 \
             or (node is not None and not re.fullmatch(r"[a-z0-9-]{1,30}", node)) or chore == "" or (node is not None and chore is not None):
-        print('usage: sisi judge WORKER good|bad|out "<what it did well or badly, or the provider\'s message when it hit a limit, in a sentence>" [--minutes N] [--newest] [--node ID | --chore ID] | extend MINUTES "<reason, 3+ words>" [--newest] [--node ID | --chore ID]')
+        print('usage: sisi judge WORKER good|bad|floor|out "<what it did well or badly, or the provider\'s message when it hit a limit, in a sentence>" [--minutes N] [--newest] [--node ID | --chore ID] | extend MINUTES "<reason, 3+ words>" [--newest] [--node ID | --chore ID]')
         return 1
     wrows = rows(wheel()[0])  # a worker's wheel row wins over its table row (the list is the truth), and is counted once
     trows = wrows + [r for r in rows(store.read(table())) if short(r[0]) not in {short(x[0]) for x in wrows}]
@@ -571,8 +571,8 @@ def judge(args, cwd=None):
                     left = ", ".join("%s (started %s, %s)" % (k, h, f) if f else "started %s" % h for k, f, h in others)
                     warn = "closed %s; still open: %s" % (closed, left)
             isinstance(s.get("meta"), dict) and s["meta"].pop("%s %r" % (wkey, cand), None)
-            if node is not None: s["plan"]["state"][node] = {"st": "done", "evidence": "judged good"} if args[1] == "good" else {"st": "failed", "why": "judged " + args[1]}  # as plan.judged moves the node its job started
-            elif s.get("plan"): from . import plan; plan.judged(s, wkey, cand, args[1])
+            if node is not None: s["plan"]["state"][node] = {"st": "done", "evidence": "judged " + args[1]} if args[1] in ("good", "floor") else {"st": "failed", "why": "judged " + args[1]}  # as plan.judged moves the node its job started
+            elif s.get("plan"): from . import plan; plan.judged(s, wkey, cand, "good" if args[1] == "floor" else args[1])
             if ok_t:
                 began = cand
                 minutes = minutes or max(1, int((now - began) / 60))
