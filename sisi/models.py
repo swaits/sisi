@@ -254,6 +254,15 @@ def _job_info(s, w, t):
     return "", "", hhmm
 
 
+def job_ref(s, w, t, timed=True):
+    """(who, flag) for a warning about one open job: `job NODE (worker W)` or `chore ID (worker W)` and the judge flag that reaches it;
+    with neither, the worker, told apart by its start time (`timed`) and `--newest` when it has several open jobs."""
+    tag, flag, hhmm = _job_info(s, w, t)
+    if tag: return "%s (worker %s)" % (tag.replace("node ", "job "), w), " " + flag
+    v = s["starts"][w]
+    return "worker %s%s" % (w, " (job started %s)" % hhmm if timed and len(v) > 1 else ""), " --newest" if len(v) > 1 and t == v[-1] else ""
+
+
 def unjudged(s):
     """['WORKER (node X | chore Y, started HH:MM)', ...] for the open jobs in `s["starts"]`, oldest first."""
     starts, jobs = s.get("starts") if isinstance(s.get("starts"), dict) else {}, []
@@ -541,8 +550,8 @@ def sync_late(s, cwd, sid, add=True):
     if not (late2 := late(s, 2)) and not os.path.lexists(os.path.join(store.STATE, "core-faults", store.project_key(cwd) + ".json")): return
     from . import faults
     prefix, now, cfg_m = "late:%s:" % sid[:8], time.time(), store.config()["worker_minutes"]
-    want = {"%s%s@%d" % (prefix, w, int(t)): 'worker %s has run %dm (past 2x %gm limit). Judge it (`sisi judge %s good|bad|out "<why>"`) or extend (`sisi judge %s extend MINUTES "<reason>"`).' % (
-        w, int((now - t) / 60), lim if lim is not None else cfg_m, w, w) for w, t, lim, *_ in late2}
+    want = {"%s%s@%d" % (prefix, w, int(t)): '%s has run %dm (past 2x %gm limit). Judge it: `sisi judge %s good|bad|out "<why>"%s`; to extend, write `extend MINUTES "<reason>"` for the verdict.' % (
+        who, int((now - t) / 60), lim if lim is not None else cfg_m, w, flag) for w, t, lim, *_ in late2 for who, flag in [job_ref(s, w, t)]}  # a fault keeps 300 characters: one command
     try:
         faults.clear(cwd, prefix, set(want)); add and [faults.add(cwd, text, kind=k) for k, text in want.items()]
     except OSError: pass
