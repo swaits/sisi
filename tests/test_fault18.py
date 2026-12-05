@@ -9,6 +9,11 @@ import sys
 import tempfile
 import unittest
 
+try:  # the module, not its class: its tests must not run twice
+    from tests import support
+except ImportError:
+    import support
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REAL_HOME = os.path.expanduser("~")
 
@@ -42,6 +47,7 @@ class Fault18(unittest.TestCase):
         )
         for name in ("SISI_SESSION_ID", "CLAUDE_ENV_FILE", "XDG_DATA_HOME", "XDG_STATE_HOME", "CODEX_HOME", "CLAUDE_CODE_ENTRYPOINT"):
             self.env.pop(name, None)
+        support.point_env_file(self)  # scratch file in the temp folder; the real one is guarded
         self.proj = os.path.join(self.tmp, "alpha")
         os.makedirs(self.proj)
         for args in (["init", "-q"], ["config", "gc.auto", "0"], ["config", "maintenance.auto", "false"],

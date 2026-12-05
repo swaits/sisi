@@ -5,6 +5,11 @@ SISI_DATA/SISI_STATE/SISI_LIB, so the person's own files are never touched (guar
 import glob, hashlib, json, os, shutil, subprocess, sys, tempfile, time, unittest
 from unittest import mock
 
+try:  # the module, not its class: its tests must not run twice
+    from tests import support
+except ImportError:
+    import support
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REAL_HOME = os.path.expanduser("~")
 
@@ -36,6 +41,7 @@ class AutoUpdate(unittest.TestCase):
                         SISI_LIB=self.lib, CLAUDE_CONFIG_DIR=os.path.join(self.tmp, "claude"))
         for name in ("SISI_SESSION_ID", "CLAUDE_ENV_FILE", "XDG_DATA_HOME", "XDG_STATE_HOME", "CODEX_HOME"):
             self.env.pop(name, None)
+        support.point_env_file(self)  # scratch file in the temp folder; the real one is guarded
         self.proj = self.project("alpha")
 
     # helpers copied in shape from tests/test_core.py
@@ -76,7 +82,8 @@ class AutoUpdate(unittest.TestCase):
             with mock.patch.object(store, "DATA", self.data), mock.patch.object(store, "STATE", self.state), \
                     mock.patch.object(store, "LIB", self.lib), mock.patch.object(store, "HOME", self.tmp), \
                     mock.patch.dict(os.environ, {k: self.env[k] for k in
-                                                 ("HOME", "CLAUDE_CONFIG_DIR", "SISI_DATA", "SISI_STATE", "SISI_LIB")}), \
+                                                 ("HOME", "CLAUDE_CONFIG_DIR", "SISI_DATA", "SISI_STATE", "SISI_LIB",
+                                                  "CLAUDE_ENV_FILE")}), \
                     contextlib.redirect_stdout(out):
                 return fn(*args), out.getvalue()
         finally:
@@ -185,6 +192,16 @@ class AutoUpdate(unittest.TestCase):
             p = hooks.normalize({"session_id": "s1", "cwd": self.proj, "agent_id": "w"})
             self.in_process(hooks.tick, p)
             called.assert_called_once_with()
+
+    def test_a_session_start_never_writes_a_planted_environment_file(self):
+        """The hook appends SISI_SESSION_ID to CLAUDE_ENV_FILE; a test must never reach a real one."""
+        from sisi import hooks
+        outside = tempfile.mkdtemp(prefix="sisi-sentinel-")
+        self.addCleanup(shutil.rmtree, outside, True)
+        sentinel = self.write(os.path.join(outside, "env"), "keep\n")
+        with mock.patch.dict(os.environ, {"CLAUDE_ENV_FILE": sentinel}):
+            self.in_process(hooks.tick, hooks.normalize({"session_id": "s1", "cwd": self.proj}))
+        self.assertEqual(self.read(sentinel), "keep\n")
 
     def test_release_records_its_commit_and_same_commit_releases_nothing(self):
         exe = self.set_up_released()
