@@ -93,33 +93,29 @@ def say(text):
 def _begin(state, cwd):
     if "started" not in state:
         state.update(started=time.time(), project=store.project_key(cwd), snapshot=store.snapshot(cwd))
-        try:
-            state["free_bytes"] = (st := os.statvfs(cwd)).f_bavail * st.f_frsize
-        except OSError:
-            pass
 
 
-def _faults(cwd, gate=False, free=None, sid=""):
+def _faults(cwd, gate=False, sid=""):
     if gate and not os.path.lexists(os.path.join(store.STATE, "core-faults", store.project_key(cwd) + ".json")):
         return ""
     from . import faults
-    return faults.gate(cwd, sid) if gate else faults.check(cwd, free, sid)
+    return faults.gate(cwd, sid) if gate else faults.check(cwd, sid)
 
 
 def tick(p):
     """Session start: remember where the work began; print this project's learned rules and what is due."""
-    sid, cwd, worker, free = p["session_id"], p["cwd"] or os.getcwd(), p["subagent"], None
+    sid, cwd, worker = p["session_id"], p["cwd"] or os.getcwd(), p["subagent"]
     __import__("sisi.install", fromlist=["maybe_auto_update"]).maybe_auto_update()  # lazy: keeps importing this module free of install's heavier imports
     if sid:
         with store.session(sid) as s:
             _begin(s, cwd)
-            worker, free = worker or bool(s.get("worker")), s.get("free_bytes")
+            worker = worker or bool(s.get("worker"))
         env = os.environ.get("CLAUDE_ENV_FILE")
         if env and re.fullmatch(r"[A-Za-z0-9_-]+", str(sid)):
             store.append(env, "export SISI_SESSION_ID=%s" % sid, once=True)  # so `sisi retro` knows its session
     if not os.path.exists(os.path.join(store.DATA, "generated", "core.md")):
         rules.build_rulebook()
-    (text := "\n".join(x for x in (rules.project_text(cwd), rules.core_note(cwd), rules.due(cwd, claim=True), models.stale(), "" if worker else _faults(cwd, False, free, sid)) if x)) and print(text)
+    (text := "\n".join(x for x in (rules.project_text(cwd), rules.core_note(cwd), rules.due(cwd, claim=True), models.stale(), "" if worker else _faults(cwd, False, sid)) if x)) and print(text)
     return 0
 
 
@@ -133,20 +129,20 @@ def _late_lines(late1, cwd):
 
 def prompt(p):
     """Each request: a new turn begins. The first request tells a delegated worker from a lead."""
-    sid, cwd, worker, free, late1 = p["session_id"], p["cwd"] or os.getcwd(), p["subagent"], None, []
+    sid, cwd, worker, late1 = p["session_id"], p["cwd"] or os.getcwd(), p["subagent"], []
     if sid:
         with store.session(sid) as s:
             _begin(s, cwd)
             if not s.get("prompts") and WORKER.search(p["prompt"][:2000]):
                 s["worker"] = True
-            worker, free = worker or bool(s.get("worker")), s.get("free_bytes")
+            worker = worker or bool(s.get("worker"))
             worker or not p["prompt"].strip() or WORKER.search(p["prompt"][:2000]) or s.update(said=((s["said"] if isinstance(s.get("said"), list) else []) + [" ".join(p["prompt"].split())[:8000]])[-20:])  # the person's own words
             s["prompts"] = s.get("prompts", 0) + 1
             s.get("prompts_since") or s.update(began=time.time())  # the first request of a piece of work
             s["prompts_since"] = s.get("prompts_since", 0) + 1
             s["direct"], s["extra"], s["blocks"], s["claimed"] = 0, 0, 0, 0
             not worker and (models.sync_late(s, cwd, sid), late1 := [(models.job_ref(s, w, t)[0], t, *rest) for w, t, *rest in models.late(s, 1)])
-    not worker and (text := "\n".join(x for x in [_faults(cwd, False, free, sid)] + _late_lines(late1, cwd) if x)) and print(text)
+    not worker and (text := "\n".join(x for x in [_faults(cwd, False, sid)] + _late_lines(late1, cwd) if x)) and print(text)
     return 0
 
 
@@ -276,7 +272,7 @@ def gate(p, for_subagent=False):
         if s.get("worker"):
             return _block(claim)
         models.sync_late(s, cwd, sid)
-        open_f, starts = _faults(cwd, True, None, sid), s["starts"] if isinstance(s.get("starts"), dict) else {}
+        open_f, starts = _faults(cwd, True, sid), s["starts"] if isinstance(s.get("starts"), dict) else {}
         seen = [x for x in (s["reminded"] if isinstance(s.get("reminded"), list) else [])
                 if isinstance(x, list) and len(x) == 2 and x[1] in (starts.get(x[0]) if isinstance(starts.get(x[0]), list) else ())]
         late = models.overdue({"starts": {w: [t for t in v if [w, t] not in seen] for w, v in starts.items() if isinstance(v, list)}, "meta": s.get("meta")})

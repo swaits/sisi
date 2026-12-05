@@ -3814,11 +3814,9 @@ cli.main(["tick"])
         self.env["SISI_TEST_STATVFS"] = "1000000000000:200000000000"
         self.assertNotIn("open faults", self.hook("tick")[1])
         self.assertEqual(self.hook("prompt", prompt="start")[1], "")
-        self.assertEqual(self.state("s1")["free_bytes"], 200000000000)
         self.env["SISI_TEST_STATVFS"] = "1000000000000:190000000000"
         out = self.hook("prompt", prompt="next")[1]
         self.assertIn("81% full (190 GB free)", out)
-        self.assertEqual(self.state("s1")["free_bytes"], 200000000000)                      # start figure never overwritten
         self.assertIn('"block"', self.hook("gate")[1])
         # two requests over the limit add one fault, not two
         self.hook("prompt", prompt="again")
@@ -3835,35 +3833,23 @@ cli.main(["tick"])
         self.assertIn("#2 [open,", out_re)
         self.assertIn("81% full (190 GB free)", out_re)
 
-        # 2. disk_drop_percent: 5% drop does not fire; 6% drop fires; pre-existing session without free_bytes is skipped
+        # 2. disk_drop_percent is about what the repository's worktrees hold (tests/test_disk_now.py), never about how much
+        #    free space fell since the session began: 200 GB gone with no worktree adds nothing
         p2 = self.project("drop-proj")
         self.env["SISI_TEST_STATVFS"] = "1000000000000:500000000000"
         self.hook("tick", sid="d1", cwd=p2)
-        self.assertEqual(self.state("d1")["free_bytes"], 500000000000)
-        self.env["SISI_TEST_STATVFS"] = "1000000000000:450000000000"                        # exactly 5% drop: not over limit
-        self.assertEqual(self.hook("prompt", sid="d1", cwd=p2, prompt="at limit")[1], "")
-        self.assertEqual(self.state("d1")["free_bytes"], 500000000000)                      # unchanged
-        self.env["SISI_TEST_STATVFS"] = "1000000000000:440000000000"                        # 6% drop (60 GB): fires
-        out_d = self.hook("prompt", sid="d1", cwd=p2, prompt="over limit")[1]
-        self.assertIn("This session's work has used 60 GB of disk", out_d)
-        # pre-existing session without free_bytes is skipped
-        p_old = self.project("old-sess")
-        self.hook("tick", sid="old1", cwd=p_old)
-        sf = os.path.join(self.tmp, "state", "core-sessions", "old1.json")
-        st = json.loads(self.read(sf))
-        st.pop("free_bytes", None)
-        self.write(sf, json.dumps(st))
         self.env["SISI_TEST_STATVFS"] = "1000000000000:300000000000"
-        self.assertEqual(self.hook("prompt", sid="old1", cwd=p_old, prompt="legacy")[1], "")
+        self.assertEqual(self.hook("prompt", sid="d1", cwd=p2, prompt="free space fell")[1], "")
+        self.assertIn("no open faults", self.sisi("fault", cwd=p2)[1])
 
         # 3. checkouts: 8 does not fire; 9 fires; linked checkout (.git file) counts the same repo's checkouts
         self.env["SISI_TEST_STATVFS"] = "1000000000000:500000000000"
         p3 = self.project("wt-proj")
         wt_root = self.mkdir(p3, ".git", "worktrees")
         for i in range(8):
-            self.mkdir(wt_root, "wt-%d" % i)
+            self.write(os.path.join(self.mkdir(wt_root, "wt-%d" % i), "gitdir"), os.path.join(self.mkdir(p3, "co", "wt-%d" % i), ".git"))  # each names a folder that exists
         self.assertEqual(self.hook("prompt", sid="c1", cwd=p3, prompt="eight")[1], "")
-        self.mkdir(wt_root, "wt-8")
+        self.write(os.path.join(self.mkdir(wt_root, "wt-8"), "gitdir"), os.path.join(self.mkdir(p3, "co", "wt-8"), ".git"))
         out_c = self.hook("prompt", sid="c1", cwd=p3, prompt="nine")[1]
         self.assertIn("This repository has 9 checkouts", out_c)
         # linked checkout (.git is a file with gitdir: ...)
@@ -3872,6 +3858,7 @@ cli.main(["tick"])
         for i in range(9):
             d = self.mkdir(wt_dir4, "w%d" % i)
             self.write(os.path.join(d, "commondir"), "../..\n")
+            self.write(os.path.join(d, "gitdir"), os.path.join(self.mkdir(p4, "co", "w%d" % i), ".git"))
         linked = self.mkdir(self.tmp, "linked-co")
         self.write(os.path.join(linked, ".git"), "gitdir: %s\n" % os.path.join(wt_dir4, "w0"))
         out_l = self.hook("prompt", sid="c2", cwd=linked, prompt="from linked")[1]
