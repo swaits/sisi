@@ -1,5 +1,5 @@
 """Open faults per project: seen problems that must get a started fix, a named blocker, or evidence of a fix."""
-import json, os, time
+import json, os, stat, subprocess, sys, time
 from . import store
 
 USAGE = 'usage: sisi fault "<what is wrong, 4+ words>" | --started N "<fix, 4+ words>" | --blocked N "<blocker and unblock, 4+ words>" | --fixed N "<evidence, 4+ words>"'
@@ -68,45 +68,110 @@ def clear(cwd, prefix, keep=()):
             if not err and len(items := [f for f in doc["items"] if not (f.get("kind", "").startswith(prefix) and f.get("kind") not in keep)]) != len(doc["items"]):
                 store.write(p, json.dumps({"next": doc["next"], "items": items}))
 
-def _checkouts(cwd):
+AUTO = ("disk_free", "disk_drop", "checkouts")  # the faults check() opens, and closes itself once under the limit again
+HELD_SECONDS, QUICK_SECONDS, QUICK_ENTRIES, WALK_ENTRIES = 1800, 60, 20000, 5000000  # how long a measurement of the worktrees stands (a small walk: a minute); the most entries a walk visits
+_sized = lambda b: "%d GB" % round(b / 1e9) if b >= 1e9 else "%d MB" % round(b / 1e6)
+_first = lambda p: ((store.regular(p, True)[1] or b"").decode("utf-8", "replace").splitlines() or [""])[0].strip()
+
+def _worktrees(cwd):
+    """Folders of this repository's linked worktrees that are still on disk (git lists one whose folder is gone as prunable)."""
     try:
-        cur = os.path.abspath(cwd)
+        cur, out = os.path.abspath(cwd or os.getcwd()), []
         while not os.path.lexists(g := os.path.join(cur, ".git")) and cur != os.path.dirname(cur):
             cur = os.path.dirname(cur)
-        first = lambda p: ((store.regular(p, True)[1] or b"").decode("utf-8", "replace").splitlines() or [""])[0].strip()
         common = g if os.path.isdir(g) and not os.path.islink(g) else ""
-        if not common and (line := first(g)).startswith("gitdir:"):
+        if not common and (line := _first(g)).startswith("gitdir:"):
             gd = os.path.normpath(os.path.join(cur, line[7:].strip()))
-            cd = first(os.path.join(gd, "commondir"))
+            cd = _first(os.path.join(gd, "commondir"))
             common = os.path.normpath(os.path.join(gd, cd)) if cd else (os.path.dirname(os.path.dirname(gd)) if os.path.basename(os.path.dirname(gd)) == "worktrees" else gd)
-        return len(os.listdir(wt)) if common and os.path.isdir(wt := os.path.join(common, "worktrees")) else 0
+        if common and os.path.isdir(wt := os.path.join(common, "worktrees")):
+            out = [os.path.dirname(p) for e in sorted(os.listdir(wt)) if (line := _first(os.path.join(wt, e, "gitdir"))) and os.path.isdir(os.path.dirname(p := os.path.normpath(os.path.join(wt, e, line))))]
+        return out
     except OSError:
-        return 0
+        return []
 
-def check(cwd, start_free=None, sid=""):
-    cfg, hits, pos = store.config(), [], lambda k: type(cfg[k]) in (int, float) and cfg[k] > 0
+def _walk(paths):
+    """(bytes, entries): st_blocks of everything below each path, links not followed, at most WALK_ENTRIES entries."""
+    total, n, stack = 0, 0, list(paths)
+    while stack and n < WALK_ENTRIES:
+        try:
+            with os.scandir(stack.pop()) as it:
+                for e in it:
+                    if n >= WALK_ENTRIES:
+                        break
+                    n += 1
+                    try:
+                        if not e.is_symlink():
+                            st = e.stat(follow_symlinks=False)
+                            total += st.st_blocks * 512
+                            stat.S_ISDIR(st.st_mode) and stack.append(e.path)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return total, n
+
+def _measure(cwd):
+    """`sisi fault --measure`: record what this repository's worktrees hold now, for the next hook run to judge. Prints nothing."""
+    total, n = _walk(_worktrees(cwd))
+    store.write(os.path.join(store.STATE, "core-held", store.project_key(cwd)), json.dumps([total, n < WALK_ENTRIES, time.time(), n]))
+
+def _held(cwd):
+    """The last measurement [bytes, whole, at, entries] of this repository's worktrees, or None while the first is being made.
+    A walk that stopped at its bound proves only "at least". When its interval has passed, the old figure stands while
+    `sisi fault --measure` measures again in the background, so the hook never waits for the walk (seconds on a big tree)."""
+    p = os.path.join(store.STATE, "core-held", store.project_key(cwd))
     try:
-        st = os.statvfs(cwd) if pos("disk_free_percent") or (pos("disk_drop_percent") and type(start_free) in (int, float)) else None
+        m = json.loads(store.regular(p, True)[1] or b"null")
+        if not (isinstance(m, list) and len(m) == 4 and type(m[2]) in (int, float) and type(m[3]) is int and (m[0] is None or type(m[0]) is int)):
+            m = None
+        if m is None or time.time() - m[2] > (QUICK_SECONDS if m[3] <= QUICK_ENTRIES else HELD_SECONDS):
+            store.write(p, json.dumps(m[:2] + [time.time(), m[3]] if m else [None, 0, time.time(), WALK_ENTRIES]))  # the stamp is written first: one hook run in the interval starts the walk
+            with open(os.path.join(store.STATE, "core-held.log"), "ab") as log:
+                subprocess.Popen([sys.executable, "-B", os.path.join(store.ROOT, "bin", "sisi"), "fault", "--measure", cwd], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, close_fds=True)
+    except Exception:  # like the auto-update it is modelled on: silent on any failure, and the next interval tries again
+        pass
+    return m
+
+def check(cwd, sid=""):
+    cfg, hits, now = store.config(), [], {}
+    pos = lambda k: type(cfg[k]) in (int, float) and cfg[k] > 0
+    try:
+        st = os.statvfs(cwd) if pos("disk_free_percent") or pos("disk_drop_percent") else None
         total, free = (st.f_blocks * st.f_frsize, st.f_bavail * st.f_frsize) if st else (0, 0)
-        if total > 0 and pos("disk_free_percent") and free * 100 < cfg["disk_free_percent"] * total:
-            hits.append(("disk_free", "The disk holding this project is %d%% full (%s free). Find what this work made (copies, checkouts, build folders) and remove it." % (round(100 * (total - free) / total), _gb(free))))
-        if total > 0 and pos("disk_drop_percent") and type(start_free) in (int, float) and (start_free - free) * 100 > cfg["disk_drop_percent"] * total:
-            hits.append(("disk_drop", "This session's work has used %s of disk. Remove what is finished before making more." % _gb(start_free - free)))
+        if total > 0 and pos("disk_free_percent"):
+            now["disk_free"] = "the disk is now %d%% full (%s free)" % (round(100 * (total - free) / total), _gb(free))
+            free * 100 < cfg["disk_free_percent"] * total and hits.append(("disk_free", "The disk holding this project is %d%% full (%s free). Find what this work made (copies, checkouts, build folders) and remove it." % (round(100 * (total - free) / total), _gb(free))))
     except OSError:
         pass
-    if pos("checkouts") and (n := _checkouts(cwd)) > cfg["checkouts"]:
-        hits.append(("checkouts", "This repository has %d checkouts. Remove the ones whose work is merged or abandoned." % n))
+    trees = _worktrees(cwd) if pos("checkouts") or pos("disk_drop_percent") else []
+    if pos("checkouts"):
+        now["checkouts"] = "now %d worktrees (limit %d)" % (len(trees), cfg["checkouts"])
+        len(trees) > cfg["checkouts"] and hits.append(("checkouts", "This repository has %d checkouts. Remove the ones whose work is merged or abandoned." % len(trees)))
+    if pos("disk_drop_percent") and total > 0 and (m := [0, 1] if not trees else _held(cwd)) and type(m[0]) is int and (m[1] or m[0] * 100 > cfg["disk_drop_percent"] * total):
+        least, limit = "" if m[1] else "at least ", cfg["disk_drop_percent"] * total / 100
+        now["disk_drop"] = "now %d worktrees hold %s%s (the limit is %s)" % (len(trees), least, _sized(m[0]), _sized(limit))
+        m[0] * 100 > cfg["disk_drop_percent"] * total and hits.append(("disk_drop", "This repository's worktrees (%d) hold %s%s of files (the limit is %s). Remove the ones whose work is merged or abandoned, with their build folders." % (len(trees), least, _sized(m[0]), _sized(limit))))
     doc, err = _load(_path(cwd))
-    have, unsaved = {f.get("kind") for f in doc["items"]}, []
+    have, unsaved, shut = {f.get("kind") for f in doc["items"]}, [], []
     for kind, text in [h for h in hits if h[0] not in have]:
         try:
             add(cwd, text, kind)
         except OSError:
             unsaved.append("[open] " + text)
+    for f in doc["items"]:
+        if f.get("kind") in now and f["kind"] not in [h[0] for h in hits]:  # its measurement is under the limit: closed, with the measurement
+            try:
+                (hit := add(cwd, now[f["kind"]], flag="--fixed", fid=f["id"])) and shut.append(_fmt(hit))
+            except OSError:
+                pass
     ls = ([] if err else lines(cwd, sid)) + unsaved
-    return "\n".join(([err] if err else []) + ([HEAD] + ls[:10] + (["and %d more: sisi fault" % (len(ls) - 10)] if len(ls) > 10 else []) if ls else []))
+    return "\n".join(["sisi: " + x for x in shut] + ([err] if err else []) + ([HEAD] + ls[:10] + (["and %d more: sisi fault" % (len(ls) - 10)] if len(ls) > 10 else []) if ls else []))
 
 def run(args, cwd=None):
+    if args[:1] == ["--measure"]:
+        _measure(args[1] if len(args) > 1 else cwd or os.getcwd())
+        return 0
     if not args:
         doc, err = _load(_path(cwd))
         return print(err) or 1 if err else print("\n".join(_fmt(f) for f in doc["items"]) or "no open faults.") or 0

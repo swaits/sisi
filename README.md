@@ -36,8 +36,10 @@ the numbers (minutes, messages, tool calls, delegations, checks), the `term` it 
 Where the tool has hooks, session start and every request show the faults still not fixed, and with the gate
 on, the end-of-turn hook sends the lead back up to twice on an open fault until a fix is started (`--started N`),
 a blocker is named (`--blocked N`), or evidence closes it (`--fixed N`). sisi also opens faults itself at
-session start and each request when free disk space falls below `disk_free_percent`, this session uses more
-than `disk_drop_percent` of the disk, or the repository has more than `checkouts` linked worktrees. `sisi retro`
+session start and each request when free disk space falls below `disk_free_percent`, the repository's linked worktrees
+hold more than `disk_drop_percent` of the disk (their files are measured in the background; `sisi fault --measure`
+measures now), or the repository has more than `checkouts` linked worktrees whose folders still exist. Each of these
+three closes itself, with what it measured, once that is under its limit again. `sisi retro`
 lists the faults still open.
 
 ## Install
@@ -146,7 +148,7 @@ Rules live at three levels:
 Settings go under `"core"` in `config.json` in your store: `gate`, `meter`, `direct_calls` (8),
 `direct_extension` (8), `rules_lines` (30), `rules_chars` (4000), `organize_after` (8), `research_days` (7), `offered_hours` (24: hours before a saved list of offered models is stale), `worker_minutes` (90: a delegation is late after this many minutes, or its own `--limit`),
 `shell_workers` (false), `retro_minutes` (5: work that passed every check, delegated nothing and took less than this many minutes from `sisi done` closes without a retro),
-`disk_free_percent` (20), `disk_drop_percent` (5), `checkouts` (8; setting any of these three to 0 turns that tripwire off). Workers are started with the host's own delegation tool, so by default a shell command
+`disk_free_percent` (20), `disk_drop_percent` (5: of the disk, held by this repository's linked worktrees), `checkouts` (8; setting any of these three to 0 turns that tripwire off). Workers are started with the host's own delegation tool, so by default a shell command
 that starts a worker (`opencode`, `muse`, `agy`: the first word of a command line in your models table) gets a
 note. Set `"shell_workers": true` to allow it: it is then free on the meter, and needs a pick like any
 delegation, and `sisi pick` prints the command line.
