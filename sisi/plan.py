@@ -1,10 +1,10 @@
 """The plan: a dependency graph of the pieces of one piece of work, recorded before anything is handed out."""
-import contextlib, fnmatch, hashlib, os, re, time
+import contextlib, difflib, fnmatch, hashlib, os, re, time
 from . import store
 
 CLASSES = ("routine", "ordinary", "hard", "deep", "lead")
 COLS = ("node", "class", "needs", "branch", "files", "check", "reach", "why")
-NODE_LINE = re.compile(r"\W{0,6}sisi node:\s*([a-z0-9-]{1,30})\s*$", re.I)
+NODE_LINE = re.compile(r"\W{0,6}sisi node:\s*([a-z0-9-]{1,30})[.,;:]*(?:\s.*)?$", re.I)  # more may follow the id, as where the brief is kept
 CHORE_LINE = re.compile(r"\W{0,6}sisi chore:\s*(.+?)(?:\s+([0-9a-f]{8}))?\s*$", re.I)
 CHORE_CMD = {"plan": "sisi plan brief", "models research": "sisi models research", "models offered": "sisi models offered < FILE", "rules organize": "sisi rules organize"}
 USAGE = ('usage: sisi plan | sisi plan --record FILE | sisi plan brief | sisi plan --done ID "<evidence>" | sisi plan --fail ID "<why>"\n'
@@ -387,27 +387,45 @@ def starts(brief, shell):
     return out if shell else out[:1]
 
 
+def _unread(line):
+    """Why a handoff line does not read as a node line."""
+    m = re.match(r"\W{0,6}sisi node:\s*(\S*)", line, re.I)
+    if not m:
+        return "it does not start with `sisi node:`" if line else "the handoff has no text"
+    if not (i := m.group(1).rstrip(".,;:")):
+        return "no id follows `sisi node:`"
+    bad = "".join(dict.fromkeys(re.sub(r"[a-z0-9-]", "", i, flags=re.I)))
+    return "the id `%s` %s" % (i[:100], "has characters outside [a-z0-9-]: `%s`" % bad[:20] if bad else "is %d characters long; an id has at most 30" % len(i))
+
+
 def deny(s, brief, shell=False):
     """(why this delegation strays from the plan or "", the plan node it starts, the index of the issued chore it spends)."""
     p, at = get(s), starts(brief, shell)
-    line = lambda rx: next((m for i in at if (m := rx.match(brief[i:].split("\n", 1)[0].strip()))), None)
+    lines = [brief[i:].split("\n", 1)[0].strip() for i in at]
+    line = lambda rx: next((m for x in lines if (m := rx.match(x))), None)
+    tried = next((x for x in lines if re.match(r"\W{0,6}sisi (node|chore):", x, re.I)), lines[0] if lines else "")
+    got = lambda m: ' Your line: "%s"' % (x if len(x := m.string if m else tried) <= 100 else x[:100] + "...")
     chores, c = (s["chores"] if isinstance(s.get("chores"), list) else []), line(CHORE_LINE)
     if c:
         name, cid = c.group(1), c.group(2)
         hit = next((k for k, x in enumerate(chores) if isinstance(x, list) and len(x) == 4 and x[0] == name and x[3] == cid and type(x[2]) is int
                     and (any(_sum(brief[i:i + x[2]]) == x[1] for i in at) or any(len(brief) - i < x[2] for i in at))), None)
-        return ("", None, hit) if hit is not None else (("sisi: this `sisi chore: %s` brief is not one sisi printed in this session (a wrong, reused or other-session id): print the chore's brief again with `%s` and delegate just its first line plus \"Run `sisi chore show %s` and do what it says\"." % (name, CHORE_CMD.get(name, "sisi plan brief`, `sisi models research` or `sisi rules organize"), cid or "<id>")), None, None)
+        return ("", None, hit) if hit is not None else (("sisi: this `sisi chore: %s` brief is not one sisi printed in this session (a wrong, reused or other-session id). Fix: print the chore's brief again with `%s` and delegate just its first line plus \"Run `sisi chore show %s` and do what it says\"." % (name, CHORE_CMD.get(name, "sisi plan brief`, `sisi models research` or `sisi rules organize"), cid or "<id>") + got(c)), None, None)
     if not p:
-        return ("sisi: no plan is recorded. Before handing out work, plan it: `sisi plan brief` prints the brief for a hard planning worker "
-                "(it carries its `sisi chore: plan` line), then `sisi plan --record FILE`."), None, None
+        return ("sisi: no plan is recorded. Fix: before handing out work, plan it: `sisi plan brief` prints the brief for a hard planning worker "
+                "(it carries its `sisi chore: plan` line), then `sisi plan --record FILE`." + got(None)), None, None
     m = line(NODE_LINE)
     i = m.group(1).lower() if m else None
     n = node(p, i) if i else None
-    why = ("sisi: the brief's first line must be `sisi node: ID`: pick with `sisi pick --node ID` and paste the header it prints at the top. Ready: %s." % (", ".join(ready(p)) or "none") if not m
-           else "sisi: the brief names node %s, which is not in the plan (`sisi plan` shows it)." % i if not n
-           else "sisi: node %s is the lead's own; do it yourself and run `sisi plan --done %s \"<evidence>\"`." % (i, i) if n["cls"] == "lead"
-           else "sisi: node %s is not ready (%s). Ready now: %s (`sisi plan` shows all)." % (i, why_not(p, i), ", ".join(ready(p)) or "none") if i not in ready(p) else "")
-    return why, (None if why else i), None
+    rd = ", ".join(ready(p)) or "none"
+    why = ("sisi: the brief's first line must be `sisi node: ID`, but %s. Fix: pick with `sisi pick --node ID` and paste the header it prints at the top "
+           "(the rest of the brief may follow it, or stay in a file it names). Ready: %s." % (_unread(tried), rd) if not m
+           else "sisi: the brief names node %s, which is not in the plan. Nearest ids: %s. Fix: put one of the plan's ids on the first line (`sisi plan` shows them). Ready: %s."
+           % (i, ", ".join(difflib.get_close_matches(i, [x["id"] for x in p["nodes"]], 3, 0)), rd) if not n
+           else "sisi: node %s is the lead's own. Fix: do it yourself and run `sisi plan --done %s \"<evidence>\"`." % (i, i) if n["cls"] == "lead"
+           else "sisi: node %s is not ready (%s). Fix: hand out a ready node, or this one once it is ready. Ready now: %s (`sisi plan` shows all)." % (i, why_not(p, i), rd)
+           if i not in ready(p) else "")
+    return why and why + got(m), (None if why else i), None
 
 
 def concurrent(s, i):
