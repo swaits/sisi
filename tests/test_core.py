@@ -6,6 +6,11 @@ models table is researched, read and kept fresh."""
 import calendar, glob, hashlib, json, os, random, re, shlex, shutil, subprocess, sys, tempfile, time, unittest
 from unittest import mock
 
+try:  # the module, not its class: its tests must not run twice
+    from tests import support
+except ImportError:
+    import support
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 IMP = ("--improve", "Always name the level of a rule you file")
 GAP = ("--gap", "the export dropped rows with empty names until the person noticed",
@@ -94,11 +99,13 @@ class Core(unittest.TestCase):
                         PYTHONPATH=py + (os.pathsep + os.environ["PYTHONPATH"] if os.environ.get("PYTHONPATH") else ""))
         for name in ("SISI_SESSION_ID", "CLAUDE_ENV_FILE", "XDG_DATA_HOME", "XDG_STATE_HOME", "CODEX_HOME", "CLAUDE_CODE_ENTRYPOINT"):
             self.env.pop(name, None)
+        support.point_env_file(self)  # scratch file in the temp folder; the real one is guarded
         # in-process calls read os.environ: the harness this suite runs under must not leak in either
         hide = mock.patch.dict(os.environ)
         hide.start()
         self.addCleanup(hide.stop)
         os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)
+        os.environ["CLAUDE_ENV_FILE"] = self.env["CLAUDE_ENV_FILE"]
         self.proj = self.project("alpha")
         if not self.ENFORCE:  # these tests hold the reminders; tests/test_plan.py holds the denials
             os.makedirs(self.data, exist_ok=True)
@@ -1385,7 +1392,7 @@ class Core(unittest.TestCase):
             # the temp home too: a rulebook rebuild re-points every agent tool's rules file under the home folder
             with mock.patch.object(store, "DATA", self.data), mock.patch.object(store, "STATE", os.path.join(self.tmp, "state")), \
                     mock.patch.object(store, "LIB", os.path.join(self.tmp, "lib")), mock.patch.object(store, "HOME", self.tmp), \
-                    mock.patch.dict(os.environ, {k: self.env[k] for k in ("HOME", "CLAUDE_CONFIG_DIR")}), contextlib.redirect_stdout(out):
+                    mock.patch.dict(os.environ, {k: self.env[k] for k in ("HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_ENV_FILE")}), contextlib.redirect_stdout(out):
                 return fn(*args), out.getvalue()
         finally:
             os.chdir(here)

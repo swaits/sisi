@@ -9,6 +9,11 @@ import sys
 import tempfile
 import unittest
 
+try:  # the module, not its class: its tests must not run twice
+    from tests import support
+except ImportError:
+    import support
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REAL_HOME = os.path.expanduser("~")
 GAP = ("--gap", "the export dropped rows with empty names until the person noticed",
@@ -38,6 +43,7 @@ class OrganizeEvidence(unittest.TestCase):
                         SISI_STATE=os.path.join(self.tmp, "state"), SISI_LIB=os.path.join(self.tmp, "lib"))
         for name in ("SISI_SESSION_ID", "CLAUDE_ENV_FILE", "XDG_DATA_HOME", "XDG_STATE_HOME", "CODEX_HOME"):
             self.env.pop(name, None)
+        support.point_env_file(self)  # scratch file in the temp folder; the real one is guarded
         self.proj = os.path.join(self.tmp, "alpha")
         os.makedirs(self.proj)
         for args in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "start"]):

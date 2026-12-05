@@ -3,6 +3,11 @@ the researched table is a hint. Black-box CLI tests in a temporary home and stor
 import glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile, unittest
 from datetime import datetime, timedelta
 
+try:  # the module, not its class: its tests must not run twice
+    from tests import support
+except ImportError:
+    import support
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REAL_HOME = os.path.expanduser("~")
 HEADER = "| worker | how to call it | use for | cost | good at, bad at | notes |\n|---|---|---|---|---|---|\n"
@@ -40,6 +45,7 @@ class Offered(unittest.TestCase):
         for name in ("SISI_SESSION_ID", "CLAUDE_ENV_FILE", "XDG_DATA_HOME", "XDG_STATE_HOME", "CODEX_HOME",
                      "CLAUDE_CODE_ENTRYPOINT"):
             self.env.pop(name, None)  # the harness is "unknown" unless a test sets it
+        support.point_env_file(self)  # scratch file in the temp folder; the real one is guarded
         self.proj = os.path.join(self.tmp, "proj")
         os.makedirs(self.proj)
         subprocess.run(["git", "init", "-q"], cwd=self.proj, check=True, capture_output=True)
