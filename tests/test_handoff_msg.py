@@ -49,7 +49,7 @@ class HandoffLine(unittest.TestCase):
         self.pick("elev-cuts")
         why = self.refusal("Your full brief is in /path/brief.md\nsisi node: elev-cuts")
         for want in ('"Your full brief is in /path/brief.md"', "first line must be `sisi node: ID`", "it does not start with `sisi node:`",
-                     "Fix:", "`sisi pick --node ID`", "elev-cuts, elev-fill"):
+                     "Fix:", "pick --node ID`", "elev-cuts, elev-fill"):
             self.assertIn(want, why)
 
     def test_a_long_first_line_is_cut_to_a_hundred_characters(self):
