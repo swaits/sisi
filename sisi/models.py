@@ -306,7 +306,7 @@ def stated(why, said):
 def outs(log, now=None, pool=None):
     """{worker: (since, why, until)}: each worker that is or was last said to be out, until the reset the `out` message
     states, else for OUT; a message that states a reset or names a shared quota (SHARED) says it for every worker on its
-    plan (`pool`: {worker: plan}). A later good or bad verdict takes that worker back. A time OUT or more ahead of `now`
+    plan (`pool`: {worker: plan}). A later verdict on a job begun since takes that worker back. A time OUT or more ahead of `now`
     is a wrong clock and says nothing."""
     last, now, pool = {}, now or time.time(), pool or {}
     for o in log:
@@ -316,14 +316,14 @@ def outs(log, now=None, pool=None):
         except (KeyError, TypeError, ValueError):
             continue  # a damaged line is no verdict
         if t - now >= OUT: continue
-        if verdict != "out":
-            last.pop(w, None)
+        if verdict != "out":  # a job begun before the limit was said, judged after it, shows nothing: only one begun since takes the worker back
+            if w in last and str(o.get("started") or o["ts"]) >= time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(last[w][0])): del last[w]
             continue
         until = stated(why, t)
         mine = r"(?i)limit for this model|your (?:%s) limit" % "|".join(re.findall("[a-z]+", w.rsplit("/", 1)[-1])[1:])  # one model's cap
         plan = pool.get(w) if (until or re.search(SHARED, why)) and not re.search(mine, why) else None  # a crash or one model's trouble is its own
-        for x in [w] + [x for x, p in pool.items() if x != w and p == plan]:  # a message with no reset shortens no stated one
-            last[x] = (t, why if x == w else "%s, on the same plan: %s" % (w, why), until or max(t + OUT, last[x][2] if x in last else 0))
+        for x in [w] + [x for x, p in pool.items() if x != w and p == plan]:  # a message with no reset, or a plan-mate's, shortens no stated one
+            last[x] = (t, why if x == w else "%s, on the same plan: %s" % (w, why), until if until and x == w else max(until or t + OUT, last[x][2] if x in last else 0))
     return last
 
 
