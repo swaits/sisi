@@ -18,6 +18,7 @@ PLAN = COLS + (
     "| b | ordinary | - | p-b | sisi/b.py | test b passes | some judgement |\n"
     "| c | hard | a, b | p-c | sisi/c.py | test c passes | design judgement, redo costly |\n"
     "| join | lead | c | - | - | full suite passes | the lead merges |\n")
+APART = PLAN.replace("| c | hard | a, b |", "| c | hard | a |").replace("| join | lead | c |", "| join | lead | b, c |")  # no worker node joins a and b
 
 
 class Plan(unittest.TestCase):
@@ -91,12 +92,139 @@ class Plan(unittest.TestCase):
         self.refused(PLAN.replace("| p-b |", "| - |"), "node b needs a branch of its own")
 
     def test_refuses_parallel_nodes_that_share_files(self):
-        for a, b in (("sisi/a.py", "sisi/a.py"), ("sisi", "sisi/b.py"), ("sisi/*.py", "sisi/b.py")):
-            self.refused(PLAN.replace("| sisi/a.py |", "| %s |" % a).replace("| sisi/b.py |", "| %s |" % b),
+        for a, b in (("sisi/a.py", "sisi/a.py"), ("sisi/a", "sisi/a/b.py"), ("sisi/a*.py", "sisi/ab.py")):
+            self.refused(APART.replace("| sisi/a.py |", "| %s |" % a).replace("| sisi/b.py |", "| %s |" % b),
                          "nodes a and b can run at the same time")
 
-    def test_nodes_in_sequence_may_share_files(self):
-        self.ready_plan(text=PLAN.replace("| sisi/c.py |", "| sisi/a.py, sisi/b.py |"))
+    def test_parallel_nodes_may_share_files_under_a_worker_join_that_needs_both(self):  # each in its own worktree; the join merges
+        out = self.ready_plan(text=PLAN.replace("| sisi/b.py |", "| sisi/a.py |"))
+        self.assertIn("dispatch wave 1 now, all in one message: a, b", out)
+        self.pick("a")
+        self.denied(self.tool("Agent", tool_input={"model": "alpha", "prompt": self.pick_header("a")}), "worktree")
+
+    def test_a_brace_list_of_files_is_each_of_its_files(self):  # `{a,x}.py` was cut at its comma: "x}.py" then collided with any other
+        self.ready_plan(text=APART.replace("| sisi/a.py |", "| sisi/{a,x}.py |").replace("| sisi/b.py |", "| tests/{b, x}.py, docs |"))
+        nodes = self.state()["plan"]["nodes"]
+        self.assertEqual((nodes[0]["files"], nodes[1]["files"]), (["sisi/a.py", "sisi/x.py"], ["tests/b.py", "tests/x.py", "docs"]))
+        st = self.state()
+        st["plan"]["nodes"][0]["files"], st["plan"]["state"] = ["sisi/{a", "x}.py"], {"a": {"st": "running", "worker": "alpha", "since": 1.0}}  # as recorded before
+        self.write(os.path.join(self.tmp, "state", "core-sessions", "s1.json"), json.dumps(st))
+        rc, out, _ = self.record(APART.replace("| sisi/a.py |", "| sisi/{a,x}.py |"))
+        self.assertEqual(rc, 0, out)                                       # the running node's files are the same files
+        self.assertEqual(self.nodes(), {"a": "running"})
+        rc, out, _ = self.record(APART.replace("| sisi/a.py |", "| sisi/{a,x}.py |").replace("| sisi/b.py |", "| sisi/{b,x}.py |"))
+        self.assertEqual((rc, "sisi/x.py" in out), (1, True), out)
+
+    def test_overlap_refusal_names_the_file_and_never_offers_a_need(self):
+        rc, out, _ = self.record(APART.replace("| sisi/b.py |", "| sisi/a.py |"))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("sisi/a.py", out)
+        self.assertIn("one join node", out)
+        self.assertIn("split the nodes so their files differ", out)
+        self.assertIn("one small owner node", out)
+        self.assertNotIn("need the other", out)
+
+    def test_a_need_between_nodes_that_share_a_file_must_say_what_it_uses(self):
+        shared = PLAN.replace("| sisi/c.py |", "| sisi/a.py, sisi/b.py |").replace("| b | ordinary | - |", "| b | ordinary | a |")
+        rc, out, _ = self.record(shared)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("node c needs a and both may change sisi/a.py", out)
+        self.assertIn("a (what c uses from it)", out)
+        self.assertIn("one small owner node", out)
+        self.refused(shared.replace("| a, b |", "| a (its parser), b (its table) |"), "node c needs a and both may change")  # two words say nothing
+        out = self.ready_plan(text=shared.replace("| a, b |", "| a (the parser a adds, with its errors), b (the table b writes) |"))
+        st = self.state()["plan"]["nodes"][2]
+        self.assertEqual((st["needs"], st["uses"]["a"]), (["a", "b"], "the parser a adds, with its errors"))
+        self.assertIn("ready: a\n", self.sisi("plan", sid="s1")[1])
+
+    def test_a_second_need_does_not_hide_a_collision_need(self):  # c merges nothing of b: its need on a is still asked what it uses
+        self.refused(PLAN.replace("| sisi/c.py |", "| sisi/a.py, sisi/c.py |"), "node c needs a and both may change sisi/a.py")
+        self.ready_plan(text=PLAN.replace("| sisi/c.py |", "| sisi/a.py, sisi/c.py |").replace("| a, b |", "| a (the parser a adds), b |"))
+
+    def test_a_recorded_need_between_sharing_nodes_is_not_asked_again(self):  # a plan recorded before the rule keeps recording
+        shared = PLAN.replace("| sisi/c.py |", "| sisi/a.py, sisi/b.py |").replace("| b | ordinary | - |", "| b | ordinary | a |")
+        self.ready_plan(text=PLAN.replace("| b | ordinary | - |", "| b | ordinary | a |"))
+        st = self.state()
+        st["plan"]["nodes"][2]["files"] = ["sisi/a.py", "sisi/b.py"]
+        self.write(os.path.join(self.tmp, "state", "core-sessions", "s1.json"), json.dumps(st))
+        self.assertEqual(self.record(shared)[0], 0)
+
+    def test_files_shared_with_a_done_node_are_no_overlap(self):
+        self.ready_plan()
+        self.assertEqual(self.sisi("plan", "--done", "a", "done by hand and tested", sid="s1")[0], 0)
+        more = PLAN.replace("| join | lead | c |", "| d | routine | - | p-d | sisi/a.py | test d passes | follow-up on a's file |\n"
+                                                   "| e | routine | a | p-e | sisi/a.py, sisi/e.py | test e passes | uses done a |\n| join | lead | c, d, e |")
+        rc, out, _ = self.record(more)
+        self.assertEqual((rc, "nodes d and e" in out), (1, True), out)     # two live nodes still may not share a file
+        rc, out, _ = self.record(more.replace("| sisi/a.py, sisi/e.py |", "| sisi/e.py |"))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.nodes(), {"a": "done"})
+
+    def test_record_and_plan_print_the_width(self):
+        out = self.ready_plan()
+        line = "width: 2 running or ready now, widest wave 2, longest path 3 of 4 nodes left"
+        self.assertIn(line, out)
+        self.assertIn(line, self.sisi("plan", sid="s1")[1])
+        self.assertNotIn("chain", out)
+        for n in ("a", "b"):
+            self.assertEqual(self.sisi("plan", "--done", n, "done by hand and tested", sid="s1")[0], 0)
+        self.assertIn("width: 1 running or ready now, widest wave 1, longest path 2 of 2 nodes left", self.sisi("plan", sid="s1")[1])
+
+    CHAIN = COLS + "| n1 | routine | - | p-1 | sisi/1.py | test 1 passes | exact |\n" + "".join(
+        "| n%d | routine | n%d | p-%d | sisi/%d.py | test %d passes | exact |\n" % (k, k - 1, k, k, k) for k in range(2, 6)) + "| join | lead | n5 | - | - | full suite passes | the lead merges |\n"
+
+    def test_a_chain_is_told_to_replan_at_record_plan_and_once_at_the_gate(self):
+        out = self.ready_plan(text=self.CHAIN)
+        self.assertIn("width: 1 running or ready now, widest wave 1, longest path 6 of 6 nodes left", out)
+        for text in (out, self.sisi("plan", sid="s1")[1]):
+            self.assertIn("the plan is a chain: 5 nodes wait behind 1", text)
+            self.assertIn("built on most: n1 [routine] by 5, n2 [routine] by 4, n3 [routine] by 3", text)
+            self.assertIn("sisi plan brief", text)
+        self.assertNotIn("built on", self.ready_plan(sid="s2"))             # nothing in a small plan carries three others
+        self.assertIn("built on by: 5 later nodes", self.pick("n1"))
+        self.assertEqual(self.decision(self.agent("alpha", self.pick_header("n1"))), {})
+        out = self.hook("gate")[1]
+        self.assertIn('"block"', out)
+        self.assertIn("the plan is a chain", out)
+        self.assertIn("plan brief", out)
+        self.assertNotIn("the plan is a chain", self.hook("gate")[1])      # said once per recorded plan: a gate helps, it does not nag
+        self.assertEqual(self.record(self.CHAIN)[0], 0)
+        self.assertIn("the plan is a chain", self.hook("gate")[1])         # a new record of a chain is told again
+
+    def test_a_wide_plan_is_never_told_to_replan(self):
+        wide = COLS + "".join("| n%d | routine | - | p-%d | sisi/%d.py | test %d passes | exact |\n" % (k, k, k, k) for k in range(1, 7)) + \
+            "| join | lead | n1, n2, n3, n4, n5, n6 | - | - | full suite passes | the lead merges |\n"
+        out = self.ready_plan(text=wide)
+        self.assertIn("width: 6 running or ready now, widest wave 6, longest path 2 of 7 nodes left", out)
+        self.assertNotIn("chain", out)
+
+    def test_rerecording_changed_needs_keeps_done_nodes(self):  # fault 41
+        self.ready_plan()
+        for n in ("a", "b"):
+            self.assertEqual(self.sisi("plan", "--done", n, "done by hand and tested", sid="s1")[0], 0)
+        rc, out, _ = self.record(PLAN.replace("| b | ordinary | - |", "| b | ordinary | a |").replace("some judgement", "another reason"))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.nodes(), {"a": "done", "b": "done"})
+        self.assertEqual(self.state()["plan"]["state"]["b"]["evidence"], "done by hand and tested")
+        self.assertEqual(self.record(PLAN.replace("test b passes", "test b and b2 pass"))[0], 0)
+        self.assertEqual(self.nodes(), {"a": "done"})                      # a done node whose work changed is open again
+
+    def test_judge_refuses_to_guess_between_two_running_nodes(self):  # fault 58
+        self.ready_plan(text=PLAN.replace("| b | ordinary |", "| b | routine |"))
+        for n in ("a", "b"):
+            self.pick(n)
+            self.assertEqual(self.decision(self.agent("alpha", self.pick_header(n))), {})
+        before = self.state()
+        rc, out, _ = self.sisi("judge", "alpha", "good", "did the work well", sid="s1")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("--node a", out)
+        self.assertIn("--node b", out)
+        self.assertIn("Nothing was changed", out)
+        self.assertEqual(self.state(), before)
+        self.assertEqual(self.sisi("judge", "alpha", "good", "did the work well", "--node", "b", sid="s1")[0], 0)
+        self.assertEqual(self.nodes(), {"a": "running", "b": "done"})
+        self.assertEqual(self.sisi("judge", "alpha", "good", "did the work well", sid="s1")[0], 0)  # one open job: nothing to guess
+        self.assertEqual(self.nodes(), {"a": "done", "b": "done"})
 
     def test_refuses_more_than_one_sink(self):
         self.refused(PLAN.replace("| c | hard | a, b |", "| c | hard | a |"), "exactly one final join")
@@ -712,6 +840,25 @@ class Plan(unittest.TestCase):
         out = self.sisi("plan", sid="s1")[1]
         self.assertIn("ready: b", out)
         self.assertIn("a [routine] done", out)
+
+    def test_a_node_coming_back_has_the_plan_reassessed(self):  # the graph is kept current as nodes return
+        self.ready_plan()
+        self.pick("a")
+        self.agent("alpha", self.pick_header("a"))
+        out = self.sisi("judge", "alpha", "good", "did the work well", "--node", "a", sid="s1")[1]
+        self.assertIn("node a is back (done). Re-assess the plan now", out)
+        self.assertIn("sisi plan --record FILE", out)
+        self.assertIn("width: 1 running or ready now, widest wave 1, longest path 3 of 3 nodes left", out)
+        self.pick("b")
+        self.tool("Agent", tool_input={"model": "beta", "prompt": self.pick_header("b"), "isolation": "worktree"})
+        out = self.sisi("judge", "beta", "bad", "broke the tests badly", sid="s1")[1]
+        self.assertIn("node b is back (failed). Re-assess the plan now", out)
+        out = self.sisi("plan", "--done", "b", "done by hand and tested", sid="s1")[1]
+        self.assertIn("node b is back (done). Re-assess the plan now", out)
+        brief = self.sisi("plan", "brief", sid="s1")[1]
+        self.assertIn("cannot be planned until", brief)
+        self.assertIn("own worktree", brief)
+        self.assertIn("what builds on a node", brief)
 
     def test_gate_sends_the_lead_back_while_nodes_are_ready_and_not_started(self):
         self.ready_plan()
