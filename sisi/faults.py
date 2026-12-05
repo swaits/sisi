@@ -22,7 +22,8 @@ def _load(p):
         if not (isinstance(doc, dict) and isinstance(doc.get("items"), list)):
             raise ValueError("unexpected format")
         items = [x for x in doc["items"] if isinstance(x, dict) and type(x.get("id")) is int and x.get("state") in ("open", "started", "blocked") and isinstance(x.get("text"), str)]
-        return {"next": doc["next"] if type(doc.get("next")) is int and doc["next"] > 0 else max((x["id"] for x in items), default=0) + 1, "items": items}, ""
+        return {"next": doc["next"] if type(doc.get("next")) is int and doc["next"] > 0 else max((x["id"] for x in items), default=0) + 1, "items": items,
+                "root": doc["root"] if isinstance(doc.get("root"), str) else ""}, ""  # root: the project folder a list belongs to, once it has recorded it
     except (OSError, ValueError, RecursionError, UnicodeError, KeyError, TypeError) as e:
         return empty, "sisi: fault list %s could not be read (%s)." % (p, _safe(" ".join(str(e).split())) or type(e).__name__)
 
@@ -35,8 +36,8 @@ def gate(cwd=None, sid=""):
     opened = [f for f in _load(_path(cwd))[0]["items"] if f["state"] == "open" and _mine(f, sid)]
     return BLOCK % "; ".join("#%d %s" % (f["id"], _safe(f["text"])) for f in opened) if opened else ""
 
-def add(cwd, text, kind="", flag="", fid=0):
-    p, text = _path(cwd), store.clean(text)[:300]
+def add(cwd, text, kind="", flag="", fid=0, other=None):
+    p, text = other or _path(cwd), store.clean(text)[:300]
     with store.lock(p):
         doc, err = _load(p)
         if err := err or ("%s is read-only" % p if os.path.exists(p) and not (os.stat(p).st_mode & 0o200) else ""):
@@ -56,7 +57,7 @@ def add(cwd, text, kind="", flag="", fid=0):
         else:
             hit = {"id": doc["next"], "state": "open", "at": time.time(), "text": text, "note": "", **({"kind": kind} if kind else {})}
             doc["next"], doc["items"] = doc["next"] + 1, doc["items"] + [hit]
-        if len((out := json.dumps(doc)).encode("utf-8")) > 64000:
+        if len((out := json.dumps({**doc, "root": doc.get("root") or ("" if other else store.project_root(cwd))})).encode("utf-8")) > 64000:  # another project's list (from _change) keeps the folder it recorded; this folder's records its own
             raise OSError("%s would exceed 64,000 bytes" % p)
         store.write(p, out)
     return hit
@@ -66,7 +67,7 @@ def clear(cwd, prefix, keep=()):
         with store.lock(p):
             doc, err = _load(p)
             if not err and len(items := [f for f in doc["items"] if not (f.get("kind", "").startswith(prefix) and f.get("kind") not in keep)]) != len(doc["items"]):
-                store.write(p, json.dumps({"next": doc["next"], "items": items}))
+                store.write(p, json.dumps({**doc, "root": doc.get("root") or store.project_root(cwd), "items": items}))
 
 def _checkouts(cwd):
     try:
@@ -106,6 +107,23 @@ def check(cwd, start_free=None, sid=""):
     ls = ([] if err else lines(cwd, sid)) + unsaved
     return "\n".join(([err] if err else []) + ([HEAD] + ls[:10] + (["and %d more: sisi fault" % (len(ls) - 10)] if len(ls) > 10 else []) if ls else []))
 
+def _change(cwd, text, flag, fid):
+    """(the fault, what to say about where it was) for `--started|--blocked|--fixed N`, found by its id wherever this runs: the list of the
+    project the hook used for this session when that is knowable, else this folder's own; when neither holds #N, the only other list that
+    does. Several or none: nothing changes, and the second item says so with the `cd` that reaches each project."""
+    folder, own = os.path.join(store.STATE, "core-faults"), store.project_key(cwd) + ".json"
+    try: key = json.loads(store.read(store._session_path(sid)) or "{}").get("project") if (sid := store.current_session(cwd)) else ""
+    except (ValueError, AttributeError): key = ""
+    names = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+    held = [(n, d["root"], f) for n in names if n.endswith(".json") and n != own for d in (_load(os.path.join(folder, n))[0],) for f in d["items"] if f["id"] == fid]
+    session = key + ".json" if isinstance(key, str) and key + ".json" in names and key + ".json" != own else ""  # a name from the folder itself, never a path from the session file
+    for n in filter(None, (session, own, held[0][0] if len(held) == 1 else "")):
+        if hit := add(cwd, text, flag=flag, fid=fid, other=None if n == own else os.path.join(folder, n)):
+            return hit, "" if n == own else "sisi: #%d is in the project at %s, not this folder." % (fid, next((r for q, r, _ in held if q == n), "") or n[:-5])
+    return None, "\n".join(["sisi fault: #%d is in %d projects and this folder is none of them, so nothing changed. Run it again from the one you mean:" % (fid, len(held))]
+                           + ["  %s   %s" % ("cd " + r if r else "%s (its folder is not recorded yet)" % n[:-5], _fmt(f)) for n, r, f in held]) if len(held) > 1 \
+        else "sisi fault: #%d not found here or in any other project sisi keeps faults for; %s" % (fid, USAGE)
+
 def run(args, cwd=None):
     if not args:
         doc, err = _load(_path(cwd))
@@ -115,7 +133,7 @@ def run(args, cwd=None):
     if (flag and not (len(args) >= 3 and args[1].isascii() and args[1].isdigit() and len(args[1]) <= 9 and int(args[1]) > 0)) or (not flag and args[0].startswith("-")) or len(body.split()) < 4:
         return print(USAGE) or 1
     try:
-        hit = add(cwd, body, flag=flag, fid=int(args[1]) if flag else 0)
+        hit, said = _change(cwd, body, flag, int(args[1])) if flag else (add(cwd, body), "")
     except OSError as e:
         return print(str(e) if str(e).startswith("sisi:") else "sisi fault: %s" % e) or 1
-    return print(_fmt(hit)) or 0 if hit else print("sisi fault: #%s not found; %s" % (args[1], USAGE)) or 1
+    return print(_fmt(hit) + ("\n" + said if said else "")) or 0 if hit else print(said) or 1
