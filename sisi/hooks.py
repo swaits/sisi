@@ -27,6 +27,8 @@ FIELDS = (("session_id", str, ("session_id", "sessionId", "conversation_id", "co
           ("tool_name", str, ("tool_name", "toolName", "tool", "toolCall.name")),
           ("tool_input", dict, ("tool_input", "toolInput", "input", "toolCall.args")),
           ("prompt", str, ("prompt", "lastUserInput")),
+          ("transcript_path", str, ("transcript_path", "transcriptPath")),
+          ("last_message", str, ("last_assistant_message",)),
           ("hook_event_name", str, ("hook_event_name", "hookEventName")),
           ("cwd", str, ("cwd", "workspace_roots", "workspacePaths")))
 SUBAGENT = ("agent_id", "agentId", "subagent_id", "subagentType", "agent_transcript_path")
@@ -142,7 +144,7 @@ def prompt(p):
             s["prompts"] = s.get("prompts", 0) + 1
             s.get("prompts_since") or s.update(began=time.time())  # the first request of a piece of work
             s["prompts_since"] = s.get("prompts_since", 0) + 1
-            s["direct"], s["extra"], s["blocks"] = 0, 0, 0
+            s["direct"], s["extra"], s["blocks"], s["claimed"] = 0, 0, 0, 0
             not worker and (models.sync_late(s, cwd, sid), late1 := models.late(s, 1))
     not worker and (text := "\n".join(x for x in [_faults(cwd, False, free, sid)] + _late_lines(late1, cwd) if x)) and print(text)
     return 0
@@ -257,6 +259,11 @@ def direct(args, cwd=None):
     return 0
 
 
+def _block(reason):
+    reason.strip() and print(json.dumps({"decision": "block", "reason": say(reason.strip())}))
+    return 0
+
+
 def gate(p, for_subagent=False):
     """End of turn: when the lead changed things and has not held the retro, send it back to hold it."""
     sid, cwd = p["session_id"], p["cwd"] or os.getcwd()
@@ -264,8 +271,10 @@ def gate(p, for_subagent=False):
         return 0
     with store.session(sid) as s:
         _begin(s, cwd)
+        claim = "" if s.get("claimed") else __import__("sisi.faults", fromlist=["claim"]).claim(p["transcript_path"], p["last_message"])  # asked once a turn, of workers too
+        claim and s.update(claimed=1)
         if s.get("worker"):
-            return 0
+            return _block(claim)
         models.sync_late(s, cwd, sid)
         open_f, starts = _faults(cwd, True, None, sid), s["starts"] if isinstance(s.get("starts"), dict) else {}
         seen = [x for x in (s["reminded"] if isinstance(s.get("reminded"), list) else [])
@@ -293,10 +302,9 @@ def gate(p, for_subagent=False):
             seen += [[w, t] for w, t in late]
         s.pop("reminded", None) if not seen else s.update(reminded=seen)
         if not reason or s.get("blocks", 0) >= 2:
-            return 0
+            return _block(claim)
         s["blocks"] = s.get("blocks", 0) + 1
         demand and s.setdefault("retro_demanded", time.time())
         if unjudged := models.unjudged(s):
             reason += "\nsisi: unjudged jobs: " + ", ".join(unjudged)
-    print(json.dumps({"decision": "block", "reason": say(reason)}))
-    return 0
+    return _block(reason + "\n" + claim)

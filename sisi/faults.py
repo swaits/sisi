@@ -5,6 +5,11 @@ from . import store
 USAGE = 'usage: sisi fault "<what is wrong, 4+ words>" | --started N "<fix, 4+ words>" | --blocked N "<blocker and unblock, 4+ words>" | --fixed N "<evidence, 4+ words>"'
 HEAD = 'sisi: open faults. Fix each now or say what blocks it (`sisi fault --started N "<fix>"` | `--blocked N "<blocker>"` | `--fixed N "<evidence>"`):'
 BLOCK = 'sisi: open fault(s) with no fix started and no blocker named: %s. Start a fix (`sisi fault --started N "<fix>"`), name what blocks it (`sisi fault --blocked N "<blocker and unblock>"`), or close it (`sisi fault --fixed N "<evidence>"`).'
+CLAIM = 'sisi: your last message says how a tool behaves or how long something takes, and no tool call this turn touched it: "%s". Check it with a command now and say what it showed, or say it again marked "(unverified)". This is asked once a turn.'
+CLAIMS = (r"\b(?:(?:takes?|will take|should take|lasts?|runs? for|times? out after|waits?(?: for)?) (?:about |around |roughly |up to |at least |~)?\d[\d.,]* ?(?:ms|milliseconds?|s|secs?|seconds?|mins?|minutes?|h|hrs?|hours?|days?)\b"
+          r"|by default\b|automatically\b|(?:always|never) \w+s\b|resets? (?:at|in|every|on)\b)")
+HEDGED = r"unverified|from memory|not (?:checked|verified|measured)|untested|measured|\bi (?:ran|checked|timed|think|believe|assume)\b|probably|\?\s*$"
+DULL = set("this that with from then when will should about around there here have been were they them their what which your into also only just than each every everything nothing still does done after before once more most some very over under until while because".split())
 _path = lambda cwd=None: os.path.join(store.STATE, "core-faults", store.project_key(cwd) + ".json")
 _gb = lambda b: "%d GB" % round(b / 1e9) if b >= 1e9 else "%.1f GB" % (b / 1e9)
 _safe = lambda s: str(s).encode("utf-8", "replace").decode("utf-8")
@@ -34,6 +39,36 @@ def _fmt(f):
 def gate(cwd=None, sid=""):
     opened = [f for f in _load(_path(cwd))[0]["items"] if f["state"] == "open" and _mine(f, sid)]
     return BLOCK % "; ".join("#%d %s" % (f["id"], _safe(f["text"])) for f in opened) if opened else ""
+
+def claim(path, last=""):
+    """The first sentence of the turn's final message saying how a tool behaves or how long something takes, with none of its
+    words in a tool call of this turn; "" when there is none. `last` is the message when the host gives it. Anything unreadable passes."""
+    import re
+    text, calls, rows = last, "", []
+    try:
+        with open(path, "rb") as f:
+            f.seek(max(0, (size := os.fstat(f.fileno()).st_size) - 4_000_000))  # the end of a long transcript is enough
+            rows = f.read().decode("utf-8", "replace").splitlines()[size > 4_000_000:]
+    except (OSError, TypeError, ValueError):
+        pass
+    for row in rows:
+        try:
+            d = json.loads(row)
+            kind, c = d["type"], d["message"]["content"]
+            if d.get("isSidechain") or d.get("isMeta") or kind not in ("user", "assistant"):
+                continue
+            kinds = [b["type"] for b in c] if isinstance(c, list) else ["text"]
+            if kind == "user" and "text" in kinds and "tool_result" not in kinds:
+                text, calls = last, ""  # a request: the turn starts here
+            for b in c if kind == "assistant" else ():
+                text = (last or str(b["text"])) if b["type"] == "text" else text
+                calls += json.dumps(b["input"]).lower() if b["type"] == "tool_use" else ""
+        except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+            continue
+    for s in re.split(r"(?<=[.!?])\s+|\n+", re.sub(r"(?ms)```.*?(?:```|\Z)|^[ \t]*>[^\n]*", " ", text if isinstance(text, str) else "")):
+        if (low := s.lower()) and re.search(CLAIMS, low) and not re.search(HEDGED, low) and (words := set(re.findall(r"[a-z][a-z0-9_-]{3,}", re.sub(CLAIMS, " ", low))) - DULL) and not any(w in calls for w in words):
+            return CLAIM % s.strip(" \t-*#|")[:300]
+    return ""
 
 def add(cwd, text, kind="", flag="", fid=0):
     p, text = _path(cwd), store.clean(text)[:300]
