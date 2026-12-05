@@ -435,22 +435,22 @@ def pick(args, cwd=None, rand=None):
         return 1
     text, why = wheel()
     if why: return print("sisi pick: %s: %s" % (why, "run `sisi models offered < FILE` and hand the printed `models offered` chore to any model the host offers." if why == "no offered model has a row" else REFRESH)) or 1
-    mine = [r for r in rows(text) if r[2].strip().lower() == cls]
-    picked_cls = "hard" if cls == "deep" and not mine else cls
-    if picked_cls != cls:
-        mine = [r for r in rows(text) if r[2].strip().lower() == picked_cls]
     if review is not None and not any(short(r[0]) == short(review) for r in rows(text)):
         print("sisi pick: %r is not a worker in the models table; --review-of names the worker whose work is reviewed." % review)
         return 1
     (speed, qual, tried), gone, now = track(), away(), time.time()
-    r = choose(text, picked_cls, skip, review, rand, speed=speed, gone=gone, now=now, quality=qual, share=shares(plan_use(text, cwd, now)), tried=tried)
-    if not r:
-        bad = next((maker(x) for x in rows(text) if short(x[0]) == short(review)), None)
-        again = {"routine": " Choose again from ordinary.", "ordinary": " Choose again from hard.", "deep": " Choose again from hard."}.get(picked_cls, "")
-        first = min((gone[short(x[0])][2] for x in mine if out(x, skip, bad, gone, now).startswith("out since")), default=None)
-        print(("sisi pick: every worker of class %s is out or excluded: %s." % (picked_cls, "; ".join(
-            "%s (%s)" % (x[0], out(x, skip, bad, gone, now)) for x in mine)) if mine
-               else "sisi pick: the models table has no worker of class %s." % picked_cls)
+    bad, of = next((maker(x) for x in rows(text) if short(x[0]) == short(review)), None) if review else None, lambda c: [x for x in rows(text) if x[2].strip().lower() == c]
+    why_out, at, share = lambda x: out(x, skip, bad, gone, now), CLASSES.index(cls), shares(plan_use(text, cwd, now))
+    fall = review is not None or (cls == "deep" and not of(cls))  # a review with no other maker in its class: the nearest other class (down first, then up; never into deep)
+    order = [cls] + sorted((c for c in CLASSES[:3] if c != cls), key=lambda c: (abs(CLASSES.index(c) - at), CLASSES.index(c) > at)) * fall
+    for picked_cls in order:
+        if r := choose(text, picked_cls, skip, review, rand, speed=speed, gone=gone, now=now, quality=qual, share=share, tried=tried): break
+    else:
+        seen = [x for c in order for x in of(c)]
+        again = "" if fall else {"routine": " Choose again from ordinary.", "ordinary": " Choose again from hard.", "deep": " Choose again from hard."}.get(cls, "")
+        first = min((gone[short(x[0])][2] for x in seen if why_out(x).startswith("out since")), default=None)
+        print(("sisi pick: every worker of class %s is out or excluded: %s." % (", ".join(c for c in order if of(c)), "; ".join(
+            "%s (%s)" % (x[0], why_out(x)) for x in seen)) if seen else "sisi pick: the models table has no worker of class %s." % cls)
               + (" The first is back on the wheel at %s." % clock(first) if first is not None else "") + again)
         return 1
     for x in rows(text):
@@ -469,7 +469,7 @@ def pick(args, cwd=None, rand=None):
             s["pending"] = {**q, w: (q[w] if isinstance(q.get(w), list) else []) + [{"limit": limit, "branch": branch, "node": node}]}  # one entry per pick, claimed in order
     print("worker: %s (model id: %s)\nstart it with the host's delegation tool; one pick buys one delegation" % (r[0], short(r[0])))
     if picked_cls != cls:
-        print("fallback: no deep worker in the models table; picked from hard")
+        print("fallback: no %s worker is on the wheel (%s); picked from %s, the nearest class with one" % (cls, "; ".join("%s: %s" % (x[0], why_out(x)) for x in of(cls)) or "none in the models table", picked_cls))
     print("how to call it: " + r[1])
     print("good at, bad at: %s\nnotes: %s" % (r[4], r[5]))
     t = speed.get(short(r[0]))
