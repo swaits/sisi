@@ -34,8 +34,7 @@ class Fault18(unittest.TestCase):
         book = os.path.join(REAL_HOME, ".claude", "CLAUDE.md")
         mine = self.read(book) if os.path.exists(book) else None
         self.addCleanup(lambda: self.assertEqual(self.read(book) if os.path.exists(book) else None, mine, "a test wrote the person's own rules file"))
-        self.tmp = tempfile.mkdtemp(prefix="sisi-f18-")
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tmp = support.scratch(self, "sisi-f18-")
         self.data = os.path.join(self.tmp, "data")
         self.env = dict(
             os.environ,

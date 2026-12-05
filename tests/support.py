@@ -3,8 +3,53 @@
 A session-start hook appends `export SISI_SESSION_ID=...` to the file CLAUDE_ENV_FILE names, so a test that
 inherits the developer's real file writes into it (fault #33). Every test class calls point_env_file() in setUp;
 it records the real file's content and mtime and fails the test if either changed.
+
+Every temp folder a test makes comes from scratch(): unittest runs no cleanup when the run itself is interrupted
+(Ctrl-C, `timeout`, a closed terminal), which left /tmp/sisi-test-* folders behind (fault #22).
 """
-import os
+import atexit, os, shutil, signal, tempfile
+
+_scratch, _owner = set(), os.getpid()
+
+
+def _remove(path):
+    for folder, names, _ in os.walk(path):  # a test stopped midway may have left a folder read-only
+        for name in names:
+            sub = os.path.join(folder, name)
+            if not os.path.islink(sub):
+                try:
+                    os.chmod(sub, 0o700)
+                except OSError:
+                    pass
+    shutil.rmtree(path, ignore_errors=True)
+    _scratch.discard(path)
+
+
+def _sweep():
+    if os.getpid() == _owner:  # a forked child never removes its parent's folders
+        for path in list(_scratch):
+            _remove(path)
+
+
+def _stopped(signum, frame):
+    _sweep()
+    signal.signal(signum, signal.SIG_DFL)
+    os.kill(os.getpid(), signum)  # still die of the signal, so the caller sees what stopped the run
+
+
+atexit.register(_sweep)  # Ctrl-C ends the run through here
+for _signum in (signal.SIGTERM, getattr(signal, "SIGHUP", signal.SIGTERM)):
+    if signal.getsignal(_signum) == signal.SIG_DFL:  # one that is ignored (nohup) or handled stays so
+        signal.signal(_signum, _stopped)
+
+
+def scratch(case, prefix="sisi-test-"):
+    """A new temp folder for one test, removed when the test ends and also when the run is interrupted.
+    Nothing can run after SIGKILL."""
+    path = tempfile.mkdtemp(prefix=prefix)
+    _scratch.add(path)
+    case.addCleanup(_remove, path)
+    return path
 
 
 def _fingerprint(path):

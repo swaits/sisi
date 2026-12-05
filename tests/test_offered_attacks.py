@@ -35,8 +35,7 @@ class OfferedAttacks(unittest.TestCase):
         mine = self.read(book) if os.path.exists(book) else None
         self.addCleanup(lambda: self.assertEqual(self.read(book) if os.path.exists(book) else None, mine,
                                                  "a test wrote the person's own rules file"))
-        self.tmp = tempfile.mkdtemp(prefix="sisi-attack-")
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tmp = support.scratch(self, "sisi-attack-")
         self.data = os.path.join(self.tmp, "data")
         self.state = os.path.join(self.tmp, "state")
         os.makedirs(self.data)

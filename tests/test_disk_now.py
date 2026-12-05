@@ -13,6 +13,11 @@ import time
 import unittest
 from unittest import mock
 
+try:  # the module, not its class: its tests must not run twice
+    from tests import support
+except ImportError:
+    import support
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REAL_HOME = os.path.expanduser("~")
 sys.path.insert(0, REPO)
@@ -38,8 +43,7 @@ class DiskNow(unittest.TestCase):
         book = os.path.join(REAL_HOME, ".claude", "CLAUDE.md")
         mine = self.read(book) if os.path.exists(book) else None
         self.addCleanup(lambda: self.assertEqual(self.read(book) if os.path.exists(book) else None, mine, "a test wrote the person's own rules file"))
-        self.tmp = tempfile.mkdtemp(prefix="sisi-disk-")
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tmp = support.scratch(self, "sisi-disk-")
         self.addCleanup(self.no_job_left)
         self.data = os.path.join(self.tmp, "data")
         py = os.path.join(self.tmp, "py")
@@ -55,6 +59,7 @@ class DiskNow(unittest.TestCase):
                         PYTHONPATH=py + (os.pathsep + os.environ["PYTHONPATH"] if os.environ.get("PYTHONPATH") else ""))
         for name in ("SISI_SESSION_ID", "CLAUDE_ENV_FILE", "XDG_DATA_HOME", "XDG_STATE_HOME", "CODEX_HOME", "CLAUDE_CODE_ENTRYPOINT"):
             self.env.pop(name, None)
+        support.point_env_file(self)  # scratch file in the temp folder; the real one is guarded
         hide = mock.patch.dict(os.environ)  # in-process calls read os.environ: the harness this suite runs under must not leak in
         hide.start()
         self.addCleanup(hide.stop)
@@ -84,7 +89,7 @@ class DiskNow(unittest.TestCase):
         try:
             with mock.patch.object(store, "DATA", self.data), mock.patch.object(store, "STATE", os.path.join(self.tmp, "state")), \
                     mock.patch.object(store, "LIB", os.path.join(self.tmp, "lib")), mock.patch.object(store, "HOME", self.tmp), \
-                    mock.patch.dict(os.environ, {k: self.env[k] for k in ("HOME", "CLAUDE_CONFIG_DIR")}), contextlib.redirect_stdout(out):
+                    mock.patch.dict(os.environ, {k: self.env[k] for k in ("HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_ENV_FILE")}), contextlib.redirect_stdout(out):
                 return fn(*args), out.getvalue()
         finally:
             os.chdir(here)

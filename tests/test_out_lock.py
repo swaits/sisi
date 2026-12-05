@@ -15,6 +15,11 @@ import time
 import unittest
 from unittest import mock
 
+try:  # the module, not its class: its tests must not run twice
+    from tests import support
+except ImportError:
+    import support
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REAL_HOME = os.path.expanduser("~")
 sys.path.insert(0, REPO)
@@ -58,11 +63,11 @@ class OutLock(unittest.TestCase):
         book = os.path.join(REAL_HOME, ".claude", "CLAUDE.md")
         mine = self.read(book) if os.path.exists(book) else None
         self.addCleanup(lambda: self.assertEqual(self.read(book) if os.path.exists(book) else None, mine, "a test wrote the person's own rules file"))
-        self.tmp = tempfile.mkdtemp(prefix="sisi-out-lock-")
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tmp = support.scratch(self, "sisi-out-lock-")
         self.data = os.path.join(self.tmp, "data")
         os.makedirs(self.data)
         self.env = {"HOME": self.tmp, "CLAUDE_CONFIG_DIR": os.path.join(self.tmp, "claude")}
+        support.point_env_file(self)  # scratch file in the temp folder; the real one is guarded
 
     def read(self, path):
         with open(path, encoding="utf-8") as f:
@@ -75,7 +80,7 @@ class OutLock(unittest.TestCase):
             with mock.patch.object(store, "DATA", self.data), mock.patch.object(store, "STATE", os.path.join(self.tmp, "state")), \
                     mock.patch.object(store, "LIB", os.path.join(self.tmp, "lib")), mock.patch.object(store, "HOME", self.tmp), \
                     mock.patch.dict(os.environ, self.env), contextlib.redirect_stdout(out):
-                for name in ("SISI_SESSION_ID", "CLAUDE_ENV_FILE", "XDG_DATA_HOME", "XDG_STATE_HOME", "SISI_DATA", "SISI_STATE"):
+                for name in ("SISI_SESSION_ID", "XDG_DATA_HOME", "XDG_STATE_HOME", "SISI_DATA", "SISI_STATE"):
                     os.environ.pop(name, None)
                 return fn(*args), out.getvalue()
         finally:
@@ -110,8 +115,10 @@ class OutLock(unittest.TestCase):
             # with every other worker excluded, the wheel refuses rather than hand out a locked one
             self.assertEqual(self.pick(now, "routine", *nots("deepseek-v4.1-flash")), {""}, when)
             self.assertEqual(self.pick(now, "ordinary", *nots("claude-sonnet-5-5")), {""}, when)
-            # a review of sonnet's work cannot go to sonnet; the only other ordinary workers are locked
-            self.assertEqual(self.pick(now, "ordinary", "--review-of", "claude-sonnet-5-5"), {""}, when)
+            # a review of sonnet's work cannot go to sonnet and the other ordinary workers are locked: it takes the nearest
+            # class with another maker, and with that worker excluded too it refuses rather than hand out a locked one
+            self.assertEqual(self.pick(now, "ordinary", "--review-of", "claude-sonnet-5-5"), {"deepseek-v4.1-flash"}, when)
+            self.assertEqual(self.pick(now, "ordinary", "--review-of", "claude-sonnet-5-5", *nots("deepseek-v4.1-flash")), {""}, when)
         # after the reset the message names, they are back
         self.assertEqual(self.pick(RESET + 1, "routine", *nots("deepseek-v4.1-flash")), {"muse-ember-1.0"})
         self.assertEqual(self.pick(RESET + 1, "ordinary", "--review-of", "claude-sonnet-5-5"), {"muse-wonder-1.0", "muse-wonder-full-1.0"})

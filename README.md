@@ -33,6 +33,7 @@ the numbers (minutes, messages, tool calls, delegations, checks), the `term` it 
 `attention` or `learning`: the terms of the objective), and (for gap retros) the `problem` name. `sisi retro` lays the facts out under those terms, lists known problems (most recently cited first), and shows their trend. Citing the same problem a third time (2nd miss) and after opens a fault requiring a hook or automatic check rather than another rule. Problems are shared across all projects in your store while the fault opens in the project where the problem was cited, and a reworded name opens a new problem (matching is by the same words, ignoring case and spacing), so cite by number.
 
 **Faults.** Record any fault you see with `sisi fault "<what is wrong>"` (kept per project across sessions).
+`sisi fault --started|--blocked|--fixed N` finds N from any folder (it names the project, or gives the `cd` when several hold N).
 Where the tool has hooks, session start and every request show the faults still not fixed, and with the gate
 on, the end-of-turn hook sends the lead back up to twice on an open fault until a fix is started (`--started N`),
 a blocker is named (`--blocked N`), or evidence closes it (`--fixed N`). sisi also opens faults itself at
@@ -98,7 +99,7 @@ its limits are.
 |---|---|
 | `sisi done --goal … --check … [--check …] --next …` | Record what done means and what comes next; nothing starts before |
 | `sisi done --pass N "…"` / `--fail N "…"` | Give a check its verdict and evidence; `sisi done` alone shows it |
-| `sisi fault "<what is wrong>"` / `--started\|--blocked\|--fixed N "…"` | Record an open fault in this project, start a fix, name a blocker, or close it; `sisi fault` alone lists them |
+| `sisi fault "<what is wrong>"` / `--started\|--blocked\|--fixed N "…"` | Record an open fault in this project, start a fix, name a blocker, or close it (`--started\|--blocked\|--fixed N` finds N from any folder: it names the project, or gives the `cd` when several hold N); `sisi fault` alone lists them |
 | `sisi pick routine\|ordinary\|hard\|deep [--review-of WORKER] [--not WORKER] [--limit MINUTES] [--branch REF]` | The wheel gives one worker (a `deep` pick falls back to `hard` when the table has no `deep` row); a review goes to a different maker. `--limit` sets this delegation's lateness limit (default `worker_minutes`) and `--branch` names the branch whose last commit shows its progress; `sisi pick --node ID --started WORKER` records that a job already running does the node, without spinning the wheel; picks of one worker are matched to its delegations in order. A job past twice its limit becomes a late-worker fault in the session that started it (only that session is stopped by it; `sisi fault --fixed N "…"` from any other session clears it) |
 | `sisi retro` | Print what happened in this piece of work and known problems, to set against the objective |
 | `sisi retro --gap … --cause … --improve … --term T --problem N\|"…" --level core\|user\|project` | Record the gap, the term of the objective it fell short on, and the problem (`N` to cite an existing one or words to open a new one); the improvement is a rule at once, and a 2nd miss (3rd citation) opens a fault |

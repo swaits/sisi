@@ -54,8 +54,7 @@ class ModelsResearch(unittest.TestCase):
         book = os.path.join(REAL_HOME, ".claude", "CLAUDE.md")
         mine = self.read(book) if os.path.exists(book) else None
         self.addCleanup(lambda: self.assertEqual(self.read(book) if os.path.exists(book) else None, mine, "a test wrote the person's own rules file"))
-        self.tmp = tempfile.mkdtemp(prefix="sisi-models-")
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tmp = support.scratch(self, "sisi-models-")
         self.data = os.path.join(self.tmp, "data")
         self.env = dict(os.environ, HOME=self.tmp, SISI_DATA=self.data,
                         SISI_STATE=os.path.join(self.tmp, "state"), SISI_LIB=os.path.join(self.tmp, "lib"),

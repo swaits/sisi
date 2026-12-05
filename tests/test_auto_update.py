@@ -32,8 +32,7 @@ class AutoUpdate(unittest.TestCase):
         mine = self.read(book) if os.path.exists(book) else None
         self.addCleanup(lambda: self.assertEqual(self.read(book) if os.path.exists(book) else None, mine,
                                                  "a test wrote the person's own rules file"))
-        self.tmp = tempfile.mkdtemp(prefix="sisi-test-")
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tmp = support.scratch(self, "sisi-test-")
         self.data = os.path.join(self.tmp, "data")
         self.state = os.path.join(self.tmp, "state")
         self.lib = os.path.join(self.tmp, "lib")
@@ -196,8 +195,7 @@ class AutoUpdate(unittest.TestCase):
     def test_a_session_start_never_writes_a_planted_environment_file(self):
         """The hook appends SISI_SESSION_ID to CLAUDE_ENV_FILE; a test must never reach a real one."""
         from sisi import hooks
-        outside = tempfile.mkdtemp(prefix="sisi-sentinel-")
-        self.addCleanup(shutil.rmtree, outside, True)
+        outside = support.scratch(self, "sisi-sentinel-")
         sentinel = self.write(os.path.join(outside, "env"), "keep\n")
         with mock.patch.dict(os.environ, {"CLAUDE_ENV_FILE": sentinel}):
             self.in_process(hooks.tick, hooks.normalize({"session_id": "s1", "cwd": self.proj}))

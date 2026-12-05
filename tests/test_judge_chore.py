@@ -32,8 +32,7 @@ class JudgeChore(unittest.TestCase):
         mine = self.read(book) if os.path.exists(book) else None
         self.addCleanup(lambda: self.assertEqual(self.read(book) if os.path.exists(book) else None, mine,
                                                  "a test wrote the person's own rules file"))
-        self.tmp = tempfile.mkdtemp(prefix="sisi-test-")
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tmp = support.scratch(self, "sisi-test-")
         self.data = os.path.join(self.tmp, "data")
         os.makedirs(self.data)
         self.write(os.path.join(self.data, "config.json"), json.dumps({"core": {"enforce": True}}))
