@@ -20,7 +20,7 @@ UNKNOWN = "sisi: the worker you named is not in the models table, so the table i
 NOSHELL = "sisi: do not shell out to a worker; start it with the host's delegation tool next time."
 FAILED = "sisi: check %s failed. A failed check is a gap: record `sisi retro --gap \"<where it fell short>\" --cause \"<the root cause>\" --improve \"<the rule that prevents it>\" --term <term> --problem N|\"<name>\" --level core|user|project` (or pause: `sisi retro --later \"<what it waits for>\"`)."
 OPEN = "sisi: these checks have no verdict yet: %s. Give each one: `sisi done --pass N \"<evidence>\"` or `sisi done --fail N \"<why>\"` (or pause: `sisi retro --later \"<what it waits for>\"`)."
-LATE = "%s was started %s and has not reported. Check it: if still running, let it finish (this reminder is shown once); if dead or unwanted, cancel it and run `sisi judge WORKER bad \"<why>\"`; if it reported, run `sisi judge WORKER good|bad \"<why>\"`."
+LATE = "%s was started %s and has not reported. Check it: if still running, let it finish (this reminder is shown once); if dead or unwanted, cancel it and run `sisi judge WORKER bad \"<why>\"%s`; if it reported, run `sisi judge WORKER good|bad \"<why>\"%s`."
 
 # The names each host gives a hook's fields; the first one present (and of the right type) wins.
 FIELDS = (("session_id", str, ("session_id", "sessionId", "conversation_id", "conversationId")),
@@ -126,7 +126,7 @@ def _late_lines(late1, cwd):
     def prog(branch, ext):
         rc, out = store.git(["log", "-1", "--format=%ct", branch], cwd, timeout=2) if branch else (1, "")
         return "commit %dm ago on %s" % (max(0, int((now - int(out.strip())) / 60)), branch) if rc == 0 and out.strip().isdigit() else "extended %dm ago" % max(0, int((now - ext) / 60)) if ext is not None else "no report since it started"
-    return ["sisi: worker %s has run %dm (limit %gm); last progress: %s" % (w, int((now - t) / 60), lim if lim is not None else cfg_m, prog(b, e)) for w, t, lim, b, e in late1]
+    return ["sisi: %s has run %dm (limit %gm); last progress: %s" % (who, int((now - t) / 60), lim if lim is not None else cfg_m, prog(b, e)) for who, t, lim, b, e in late1]
 
 
 def prompt(p):
@@ -143,7 +143,7 @@ def prompt(p):
             s.get("prompts_since") or s.update(began=time.time())  # the first request of a piece of work
             s["prompts_since"] = s.get("prompts_since", 0) + 1
             s["direct"], s["extra"], s["blocks"] = 0, 0, 0
-            not worker and (models.sync_late(s, cwd, sid), late1 := models.late(s, 1))
+            not worker and (models.sync_late(s, cwd, sid), late1 := [(models.job_ref(s, w, t)[0], t, *rest) for w, t, *rest in models.late(s, 1)])
     not worker and (text := "\n".join(x for x in [_faults(cwd, False, free, sid)] + _late_lines(late1, cwd) if x)) and print(text)
     return 0
 
@@ -271,7 +271,7 @@ def gate(p, for_subagent=False):
         seen = [x for x in (s["reminded"] if isinstance(s.get("reminded"), list) else [])
                 if isinstance(x, list) and len(x) == 2 and x[1] in (starts.get(x[0]) if isinstance(starts.get(x[0]), list) else ())]
         late = models.overdue({"starts": {w: [t for t in v if [w, t] not in seen] for w, v in starts.items() if isinstance(v, list)}, "meta": s.get("meta")})
-        reason, demand = " ".join("sisi: " + LATE % (w, time.strftime("%H:%M", time.localtime(t))) for w, t in late), False
+        reason, demand = " ".join("sisi: " + LATE % (who, time.strftime("%H:%M", time.localtime(t)), flag, flag) for w, t in late for who, flag in [models.job_ref(s, w, t, False)]), False
         if not reason and isinstance(s.get("plan"), dict):  # ready worker nodes not started: dispatch them before the turn ends
             from . import plan
             reason = plan.gate(s)
