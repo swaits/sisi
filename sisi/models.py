@@ -482,7 +482,7 @@ def pick(args, cwd=None, rand=None):
     node or print(plan.REACH_LINE)
     also and print("this worker already runs node %s: judge with --node %s" % (", ".join(also), node))
     if node and sid:
-        with store.session(sid) as s: print(plan.header(s["plan"], node))
+        with store.session(sid) as s: print(plan.header(s["plan"], node, limit))
     return 0
 
 

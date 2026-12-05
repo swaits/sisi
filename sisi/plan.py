@@ -356,10 +356,10 @@ def attach(args, cwd=None):
     return 0
 
 
-def header(p, i):
+def header(p, i, limit=None):
     return "\n".join(["paste at the top of the brief (its first line):", "sisi node: " + i, "branch: %s (its own worktree and build folder)" % (n := node(p, i))["branch"],
                       "may change: " + (", ".join(n["files"]) or "nothing"), "check: " + n["check"],
-                      "reach: " + (n.get("reach") or "-"), REACH_LINE,
+                      "reach: " + (n.get("reach") or "-"), REACH_LINE, "time limit: %s minutes" % (limit or store.config()["worker_minutes"]),
                       *(["built on by: %d later nodes; what you make decides theirs, so get it right and report any doubt" % k] if (k := after(p).get(i, 0)) >= 3 else []),
                       "needs done: " + (", ".join("%s on %s (%s)" % (x, node(p, x)["branch"], p["state"].get(x, {}).get("evidence", "")) for x in n["needs"]) or "-")])
 
