@@ -557,7 +557,7 @@ def named(name):
 
 
 def judge(args, cwd=None):
-    """Record a verdict or an extension: for the worker's oldest open job (--newest: its newest), or the --node or --chore job."""
+    """Record a verdict or an extension: for the worker's one open job (refused when several can be named; --newest: its newest), or the --node or --chore job."""
     from . import retro  # not at the top: hooks import this module and must stay quick
     args, newest, minutes, note, node, chore, warn = [a for a in args if a != "--newest"], "--newest" in args, None, "", None, None, ""
     if "--minutes" in args:
@@ -606,6 +606,10 @@ def judge(args, cwd=None):
                     return print("sisi judge: chore %s is not an open job for %s (open: %s). Nothing was changed." % (chore, wkey, ", ".join(jobs) or "none")) or 1
                 if not ext: open_.remove(cand)
             else:
+                infos = [_job_info(s, wkey, t) for t in open_ if type(t) in (int, float) and math.isfinite(t)]
+                if not ext and not newest and len(infos) > 1 and any(f for _, f, _ in infos):  # several open jobs: never guess which one is meant
+                    return print("sisi judge: %s has %d open jobs; name the one you judge: %s. Nothing was changed." % (
+                        wkey, len(infos), ", ".join("%s (started %s)" % (f, h) if f else "started %s (--newest if it is the newest)" % h for _, f, h in infos))) or 1
                 cand = (open_.pop(-1 if newest else 0) if not ext else open_[-1 if newest else 0]) if open_ else None
                 if ext and not newest:  # the job that is late, not just the oldest open one
                     cand = next((min(t for w, t, *_ in l if w == wkey) for l in (late(s, 2), late(s, 1)) if any(w == wkey for w, *_ in l)), cand)
@@ -625,7 +629,8 @@ def judge(args, cwd=None):
                     warn = "closed %s; still open: %s" % (closed, left)
             isinstance(s.get("meta"), dict) and s["meta"].pop("%s %r" % (wkey, cand), None)
             if node is not None: s["plan"]["state"][node] = {"st": "done", "evidence": "judged " + args[1]} if args[1] in ("good", "floor") else {"st": "failed", "why": "judged " + args[1]}  # as plan.judged moves the node its job started
-            elif s.get("plan"): from . import plan; plan.judged(s, wkey, cand, "good" if args[1] == "floor" else args[1])
+            elif s.get("plan"): from . import plan; node = plan.judged(s, wkey, cand, "good" if args[1] == "floor" else args[1])
+            if node is not None: warn = "\n".join(x for x in (warn, plan.back(s, node)) if x)
             if ok_t:
                 began = cand
                 minutes = minutes or max(1, int((now - began) / 60))

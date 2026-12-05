@@ -133,21 +133,29 @@ class JudgeChore(unittest.TestCase):
         self.assertEqual(rc_j1, 0, out_j1)
         self.assertEqual(self.state()["starts"]["alpha"], [])
 
-    def test_2_judge_without_flag_warns_with_closed_and_open_targets(self):
+    def test_2_judge_without_flag_refuses_to_guess_and_newest_says_what_it_closed(self):  # fault 58
         cid1 = self.start_chore("plan", "brief")
         time.sleep(0.02)
         cid2 = self.start_chore("models", "research")
         t1, t2 = self.state()["starts"]["alpha"]
 
-        rc, out, _ = self.sisi("judge", "alpha", "good", "oldest chore finished cleanly")
+        before_state, before_out = self.state(), self.outcomes()
+        rc, out, _ = self.sisi("judge", "alpha", "good", "one chore finished cleanly")
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(len(out.strip().splitlines()), 1, out)
+        self.assertIn("--chore " + cid1, out)
+        self.assertIn("--chore " + cid2, out)
+        self.assertIn("Nothing was changed", out)
+        self.assertEqual((self.state(), self.outcomes()), (before_state, before_out))
+
+        rc, out, _ = self.sisi("judge", "alpha", "good", "newest chore finished cleanly", "--newest")
         self.assertEqual(rc, 0, out)
-        self.assertEqual(self.state()["starts"]["alpha"], [t2])
+        self.assertEqual(self.state()["starts"]["alpha"], [t1])
         lines = out.strip().splitlines()
         self.assertEqual(len(lines), 2, out)
-        self.assertIn("job started %s" % time.strftime("%H:%M", time.localtime(t1)), lines[0])
-        self.assertIn(cid1, lines[1])
+        self.assertIn("job started %s" % time.strftime("%H:%M", time.localtime(t2)), lines[0])
         self.assertIn(cid2, lines[1])
-        self.assertIn("--chore " + cid2, lines[1])
+        self.assertIn("--chore " + cid1, lines[1])
 
     def test_3_stop_gate_lists_unjudged_jobs_on_one_line_without_blocking_on_them(self):
         graph = ("| node | class | needs | branch | files | check | why |\n|---|---|---|---|---|---|---|\n"

@@ -63,8 +63,12 @@ final call. Class each piece (routine, ordinary, hard, deep) by total cost: your
 Near-free routine models take anything exactly specified (files, change, a deciding check) and keep being
 tried on it; judgement and design go to hard: a cheap job redone is waste. Plan first: `sisi plan brief` goes
 to a hard worker; `sisi plan --record FILE` keeps the graph: many small exact nodes (class, needs, branch,
-files, quick check, reach); joins merge and run slow checks. Nodes that run together get their own worktrees
-and disjoint files. Before the first pick and whenever sisi asks, give `sisi models offered` the full raw list
+files, quick check, reach); joins merge and run slow checks. Nodes that run together get their own worktrees,
+and disjoint files or one join that merges them. The graph is the strategy: keep it wide, exact and current. A
+need is only for a result the node uses, never to settle a shared file. What many nodes build on gets a class
+up and a review before they start; a leaf goes to the cheapest worker that can pass its check. When a node
+returns, re-assess what follows and record the plan again; a design node ends in a lead plan node that fills
+in the graph behind it. Before the first pick and whenever sisi asks, give `sisi models offered` the full raw list
 of models the host's delegation tool can start; hand its brief to a routine worker. For each ready node
 `sisi pick --node ID` spins the wheel over that class among models the host offers (new ones tried at once) and
 gives a worker and brief header with the reach; dispatch all ready nodes in one message. sisi refuses a
