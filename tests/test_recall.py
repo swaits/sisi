@@ -255,7 +255,13 @@ class Recall(unittest.TestCase):
         self.hook("tick", sid="s5", transcript_path=t)
         clock = iter([0] + [100] * 10)
         with mock.patch.object(recall.time, "monotonic", lambda: next(clock)):
-            self.in_process(lambda: recall._index(recall._open(), {t: {"cwd": self.proj}}, 3))
+            def part():
+                db = recall._open()
+                try:
+                    return recall._index(db, {t: {"cwd": self.proj}}, 3)
+                finally:
+                    db.close()
+            self.in_process(part)
         self.assertEqual(self.query("SELECT count(*) FROM turns WHERE file = (SELECT id FROM files WHERE path = ?)", t), [(256,)])
         self.assertEqual(self.build(), (3, 3))
         self.assertEqual(self.query("SELECT count(*) FROM turns WHERE file = (SELECT id FROM files WHERE path = ?)", t), [(300,)])
