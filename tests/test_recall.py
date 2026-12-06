@@ -170,6 +170,36 @@ class Recall(unittest.TestCase):
         self.assertNotIn(self.b, self.recall("share"))                                       # alpha never reads beta's record through the link
         self.assertNotIn("link.jsonl", self.recall("--all", "build"))
 
+    def test_transcripts_beside_a_noted_one_are_found_with_their_project(self):
+        gamma = self.project("gamma")
+        def put(folder, name, *lines):
+            path = os.path.join(self.tmp, "harness", "projects", folder, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            return self.write(path, "".join(l + "\n" for l in lines))
+        said = lambda word: claude("user", "A note about %s" % word, "2026-10-01T10:00:00Z")
+        noted = put("-a", "s1.jsonl", said("the noted okapi"))
+        same = put("-a", "s2.jsonl", said("a flamingo in the same folder"))                  # no cwd anywhere: no project
+        beside = put("-b", "s3.jsonl", json.dumps({"type": "summary"}), "{not json", json.dumps({"cwd": os.path.join(gamma, "sub")}), said("a heron in the next folder"))
+        os.symlink(beside, os.path.join(os.path.dirname(noted), "link.jsonl"))
+        put("-a", "notes.txt", said("a stoat in a text file"))
+        put("-a", "deeper/d.jsonl", said("a lynx two folders down"))
+        put("-b", "x.jsonl/y.jsonl", said("a civet in a folder named like a transcript"))
+        put(".", "top.jsonl", said("a vole in the parent itself"))
+        self.hook("tick", sid="s1", cwd=self.proj, transcript_path=noted)
+        self.assertEqual(self.build(), (3, 3))
+        self.assertEqual(self.query("SELECT path, project FROM files ORDER BY path"), [(noted, self.proj), (same, ""), (beside, gamma)])
+        self.assertIn(same + ":1", self.recall("--all", "flamingo"))
+        self.assertNotIn(same, self.recall("flamingo"))                                      # found only with --all
+        self.assertIn(beside + ":4", self.recall("heron", cwd=gamma))
+        self.assertNotIn(beside, self.recall("heron"))
+        for word in ("stoat", "lynx", "civet", "vole"):                                      # not a .jsonl file, too deep, a folder, not beside
+            self.assertIn("No past message", self.recall("--all", word))
+        self.assertEqual(len(self.noted()), 1)                                               # what was found is not noted
+        from sisi import recall
+        with mock.patch.object(recall, "FTS", "CREATE VIRTUAL TABLE IF NOT EXISTS words USING no_such_module(text)"):   # a Python without FTS5 finds them too
+            self.assertIn(beside + ":4", self.in_process(recall.run, ["heron"], gamma)[1])
+            self.assertNotIn(beside, self.in_process(recall.run, ["heron"], self.proj)[1])
+
     def test_the_index_is_the_persons_alone(self):
         self.two_projects()
         self.recall("build")

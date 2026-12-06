@@ -2,11 +2,11 @@
 transcript is (recall/sessions.jsonl in the store). The index (recall.db) holds only the words of user and assistant
 messages, as a contentless full-text table plus where each message is; a hit is read back from its transcript, never
 stored. Without FTS5 nothing is indexed: the noted transcripts are scanned. Both work inside a few seconds a call."""
-import collections, contextlib, fcntl, heapq, json, os, re, sqlite3, stat, sys, time, unicodedata
+import collections, contextlib, fcntl, glob, heapq, itertools, json, os, re, sqlite3, stat, sys, time, unicodedata
 from . import store
 
 FTS = "CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(text, content='', columnsize=0)"
-CAP, TURN, BUDGET = 4 << 20, 64000, 3.0  # the longest line read, in bytes; the most text indexed of one message; seconds spent indexing or scanning a call
+CAP, TURN, BUDGET, LIST = 4 << 20, 64000, 3.0, 20000  # the longest line read, in bytes; the most text indexed of one message; seconds spent indexing or scanning a call; the most transcripts listed beside a noted one's folder
 TOKEN, CONTROL = re.compile(r"[^\W_]+"), re.compile("[\x00-\x1f\x7f-\x9f]")
 USAGE = "usage: sisi recall [--all] [-n N] WORDS...   (messages of past sessions holding every word; a quoted argument is a phrase)\n       sisi recall [-n N] --rule START   (where a rule starting so was learned)"
 
@@ -169,14 +169,37 @@ def _compact(path):
         os.fchmod(f.fileno(), 0o600)
 
 
+def _around(noted):
+    """The transcripts beside the noted ones, newest first: ordinary .jsonl files in the folder of each and in the folders next to it, no deeper, no links."""
+    skip, got = {"/", store.HOME}, {}
+    for up in {os.path.dirname(d) for p in noted if (d := os.path.dirname(p)) not in skip} - skip:
+        for p in itertools.islice(glob.iglob(glob.escape(up) + "/*/*.jsonl"), LIST):
+            with contextlib.suppress(OSError):
+                if stat.S_ISREG((s := os.lstat(p)).st_mode) and not os.path.islink(os.path.dirname(p)) and p not in noted:
+                    got[p] = s.st_mtime
+    return {p: {} for p in sorted(got, key=got.get, reverse=True)}
+
+
+def _cwd(path):
+    """The project of a transcript nobody noted: that of the first `cwd` text in its first 50 lines, else none."""
+    if f := _file(path):
+        with f:
+            for _, _, raw in itertools.islice(_lines(f, [0, 0, 0]), 50):
+                with contextlib.suppress(ValueError, RecursionError, AttributeError, TypeError):
+                    if isinstance(c := json.loads(raw).get("cwd"), str) and c:
+                        return store.project_root(c)
+    return ""
+
+
 def _noted():
-    """The transcripts the hooks noted, newest note first: {path: record}. A path noted twice has its newest record."""
+    """The transcripts the hooks noted, newest note first, then those found beside them: {path: record}, {} for a found one. A path noted twice has its newest record."""
     recs, noted = store.records(os.path.join("recall", "sessions.jsonl")), {}
     for r in recs:
         if isinstance(r.get("path"), str):
             noted.pop(r["path"], None)
             noted[r["path"]] = r
-    return dict(reversed(noted.items())), len(recs)
+    noted = dict(reversed(noted.items()))
+    return {**noted, **(found := _around(noted))}, len(recs) + len(found)  # the count has the found ones too: only fewer notes than records means compacting
 
 
 def _index(db, noted, deadline):
@@ -193,8 +216,9 @@ def _index(db, noted, deadline):
         for path, r in noted.items():
             if time.monotonic() > deadline:
                 break
-            db.execute("INSERT OR IGNORE INTO files(path, ino, off, line, scan) VALUES(?, 0, 0, 0, 0)", (path,))
-            db.execute("UPDATE files SET project = ? WHERE path = ?", (str(r.get("cwd") or ""), path))
+            new = db.execute("INSERT OR IGNORE INTO files(path, ino, off, line, scan) VALUES(?, 0, 0, 0, 0)", (path,)).rowcount
+            if r or new:  # a found transcript has its project read once
+                db.execute("UPDATE files SET project = ? WHERE path = ?", (str(r.get("cwd") or "") if r else _cwd(path), path))
             if not _read(db, db.execute("SELECT id FROM files WHERE path = ?", (path,)).fetchone()[0], path, deadline):
                 break
             done += 1
@@ -249,6 +273,7 @@ def _scanned(words, project, noted, deadline, n):
         if time.monotonic() > deadline:
             break
         seen += 1
+        r = r or {"cwd": _cwd(path)}
         if (project and r.get("cwd") != project) or not (f := _file(path)):
             continue
         with f:
