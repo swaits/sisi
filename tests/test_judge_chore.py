@@ -129,10 +129,9 @@ class JudgeChore(unittest.TestCase):
         self.assertEqual(self.state()["starts"]["alpha"], [t1])
         self.assertEqual(self.outcomes()[-1]["started"], time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t2)))
 
-        rc_again, out_again, _ = self.sisi("judge", "alpha", "good", "trying to judge closed chore", "--chore", cid2)
-        self.assertEqual(rc_again, 1, out_again)
-        self.assertEqual(len(out_again.strip().splitlines()), 1, out_again)
-        self.assertIn(cid1, out_again)
+        n = len(self.outcomes())  # a judged chore judged again within a day is a correction: it replaces the first verdict
+        rc_again, out_again, _ = self.sisi("judge", "alpha", "good", "judging the closed chore again", "--chore", cid2)
+        self.assertEqual((rc_again, len(self.outcomes()), self.state()["starts"]["alpha"]), (0, n, [t1]), out_again)
 
         rc_j1, out_j1, _ = self.sisi("judge", "alpha", "good", "plan brief finished cleanly", "--chore", cid1)
         self.assertEqual(rc_j1, 0, out_j1)
