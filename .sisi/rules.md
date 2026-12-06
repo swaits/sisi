@@ -19,3 +19,5 @@
 - Move or rewrite stored data under one lock that every writer holds from read to commit; readers and session start never wait; read only bounded ordinary files, never links. [retro 2026-11-24]
 - In this repo, a brief that adds code says: if test_the_product_stays_small fails, report the line count and stop; never reflow or compress code you were not asked to change; the lead sets the cap to the measured count at the join [retro 2026-12-03 p55]
 - In this repo, release and worker test runs use PATH=/usr/bin:/bin (sisi off PATH, as CI runs), and a test never asserts the bare word 'sisi' in a printed command [retro 2026-12-05 p71]
+- Before running a release or merging, the lead cancels (task_cancel) the worker whose checkout it uses, and every merge+push is one command gated on the release's own exit code (release && merge && push) [retro 2026-12-06 p73]
+- In a brief with a size budget, make it a stop condition: the worker reports a design that fits before writing code past the budget, naming what it would leave out [retro 2026-12-06 p74]
