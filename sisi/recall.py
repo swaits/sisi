@@ -13,19 +13,23 @@ USAGE = "usage: sisi recall [--all] [-n N] WORDS...   (messages of past sessions
 
 def _fts():
     """Whether this SQLite has FTS5: only a missing module says no."""
+    db = sqlite3.connect(":memory:")
     try:
-        sqlite3.connect(":memory:").execute(FTS)
+        db.execute(FTS)
     except sqlite3.OperationalError as e:
         if "no such module" not in str(e):
             raise
         return False
+    finally:
+        db.close()
     return True
 
 
 def _open():
     """The index, the person's alone and disposable: a damaged file is deleted and built again, a link or unwritable place raises."""
     path = store.data("recall.db")
-    for again in (True, False):
+    again = True
+    for tries in range(50):
         db = None
         try:
             os.close(os.open(path, os.O_CREAT | os.O_NOFOLLOW, 0o600))
@@ -45,13 +49,16 @@ def _open():
             db.execute("COMMIT")
             db.isolation_level = ""
             return db
-        except sqlite3.OperationalError:
+        except sqlite3.OperationalError as e:
             db and db.close()
-            raise
+            if "locked" not in str(e) or tries == 49:
+                raise
+            time.sleep(0.1)  # another first open is switching the file to WAL: its busy wait does not cover that
         except sqlite3.DatabaseError:
             db and db.close()
             if not again:
                 raise
+            again = False
             for ext in ("", "-wal", "-shm"):
                 with contextlib.suppress(OSError):
                     os.remove(path + ext)
