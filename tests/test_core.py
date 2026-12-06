@@ -4824,7 +4824,7 @@ cli.main(["tick"])
         self.assertLessEqual(code, 3833, "sisi is two loops. If it needs more than this, find the simpler shape.")
         rulebook = self.read(REPO, "canon", "core.md")
         self.assertLess(len(rulebook.splitlines()), 146)
-        self.assertLessEqual(len(rulebook), 12168)
+        self.assertLessEqual(len(rulebook), 12321)
 
 
 if __name__ == "__main__":

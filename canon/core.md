@@ -44,15 +44,15 @@ a failed check. Before finishing, give every check a verdict with evidence: `sis
 `--fail N`. Size care by what could go wrong, not line count: a wording change needs a look at the diff; stored data,
 authorization and anything hard to reverse need a way back and evidence from someone besides the author. Use
 the least evidence enough for how the thing can fail, and watch a new test fail once. Report exactly what was
-shown: passed, failed, skipped, not run.
+shown: passed, failed, skipped, not run. Never let something that did not run read as passed.
 
 ## 4. Deliver fast
 
 Time to a first useful result and to a verified finish both count. Work in parallel, run the quickest check first
 and slow ones in the background, and hand over each useful part once it stands alone. Release each piece the moment
-its checks pass, with a way back. Make the smallest releasable piece the first check in `sisi done`, and release it
+its checks pass, with a way back; reviews and later builds run beside or after it, never before. Make the smallest releasable piece the first check in `sisi done`, and release it
 before any other build or review starts. Never chain single workers; merge each branch as it passes. When time spent
-outruns progress, stop and change approach: narrow it, use another worker, or ask.
+outruns progress, stop and change approach: narrow it, use another worker, or ask. Never buy speed with a weaker check.
 
 ## 5. Delegate everything (lead only)
 
