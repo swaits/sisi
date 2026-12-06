@@ -1,5 +1,5 @@
 """Learned rules: what retros and the person add to the instructions."""
-import contextlib, hashlib, json, os, re, shlex, time
+import contextlib, hashlib, json, os, re, shlex, stat, time
 from . import store
 
 USER, PROJECT, CORE = "user", "project", "core"
@@ -259,6 +259,28 @@ def _locks(*keys):
     return st
 
 
+def _source(line, scope, cwd):
+    """Record where a new rule came from in rules/sources.jsonl (session, transcript, the transcript's line count now); returns the
+    file to commit. It never raises and never touches the rule text."""
+    try:
+        sid, n = store.current_session(cwd), None
+        t = json.loads(store.read(store._session_path(sid)) or "{}").get("transcript") if sid else None
+        with contextlib.suppress(OSError, TypeError), open(t, "rb", opener=lambda q, f: os.open(q, f | os.O_NOFOLLOW)) as f:
+            st = os.fstat(f.fileno())  # a regular file under 256 MiB, never a link
+            n = sum(c.count(b"\n") for c in iter(lambda: f.read(1 << 20), b"")) if stat.S_ISREG(st.st_mode) and st.st_size < 1 << 28 else None
+        store.append(p := store.data("rules", "sources.jsonl"), json.dumps({"rule": line[2:82], "scope": scope, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                                                                           "session": sid, "transcript": t if isinstance(t, str) else None, "line": n}))
+        return [p]
+    except Exception:
+        return []
+
+
+def _sourced(ls):
+    """Each rule with a recorded source followed by a `  source: <transcript>:<line>` line (the organize brief only)."""
+    src = {r.get("rule"): r for r in store.records("rules/sources.jsonl")}
+    return [l + "".join("\n  source: %s:%s" % (r["transcript"], r["line"]) for r in [src.get(_NOTE.sub("", l)[2:82])] if r and r.get("transcript") and r.get("line") is not None) for l in ls]
+
+
 def add(text, scope, source, cwd=None, log=None, means="", raw=None, problem=None):
     """Put one rule in force; returns (line, warning). Raises OSError before writing when the list cannot be written."""
     if scope == PROJECT and not has_project(cwd):
@@ -282,7 +304,7 @@ def add(text, scope, source, cwd=None, log=None, means="", raw=None, problem=Non
             note(dest)
         try:
             log and store.append(*log)
-            extra = ([dest] if scope != PROJECT else []) + ([log[0]] if log else [])
+            extra = ([dest] if scope != PROJECT else []) + ([log[0]] if log else []) + _source(line, scope, cwd)
             rec = {store.data("rules", "last-project.json"): json.dumps({"path": dest, "before": before, "after": after})} if scope == PROJECT else {}
             warn = "" if store.commit("rule added (%s, %s)" % (scope, source), *extra, put=rec) else "store git commit failed (%s)" % store.GIT_ERROR
         except OSError as e:
@@ -443,8 +465,8 @@ def organize_brief(cwd):
         "name": os.path.basename(store.project_root(cwd)), "levels": LEVELS.replace("\n", " "), "objective": objective(),
         "lines": cfg["rules_lines"], "chars": cfg["rules_chars"],
         "flagged": "\n".join(l for l in u + p if SMELL.search(l)) or "(none)",
-        "user": "\n".join(_annotate(u, probs)) or "(none)",
-        "project": "\n".join(_annotate(p, probs)) or "(none)" if has_project(cwd) else "(not in a git project: leave `## project` empty)",
+        "user": "\n".join(_sourced(_annotate(u, probs))) or "(none)",
+        "project": "\n".join(_sourced(_annotate(p, probs))) or "(none)" if has_project(cwd) else "(not in a git project: leave `## project` empty)",
         "retros": "\n".join(store.read(store.data("retro.jsonl")).splitlines()[-40:]) or "(none)",
         "evidence": _evidence(probs, drops_for())}
 
