@@ -113,7 +113,24 @@ its limits are.
 | `sisi models offered [--record FILE]` | Save the host's raw offered-model list from stdin and print the chore to match it against the table; `--record FILE` saves the harness's wheel so `sisi pick` only returns models this harness offers |
 | `sisi judge WORKER good\|bad\|floor\|out "…" [--minutes N] [--newest] [--node ID \| --chore ID]` | How a delegation went (`floor`: passed the check with no measured reach, merges but counts as bad on the wheel; `out` with the provider's own message when it hit a limit: off the wheel until the stated reset, else for 6 hours, then tried again; its whole provider too when the message states a reset or names a shared quota); the minutes are measured from the pick's delegation (or `--minutes N`) and make the wheel favour faster workers. With several of one worker's jobs open that `--node`/`--chore` can name, a verdict without one is refused and lists them (sisi never guesses which job is meant); `--newest` judges the newest and names what stays open, `--node ID` closes or reopens the job running that plan node, and `--chore ID` closes that chore job |
 | `sisi judge WORKER extend MINUTES "<reason>" [--newest] [--node ID \| --chore ID]` | Give a late job more time instead of judging it: the job that is past its limit (past twice it first, else past once, else the oldest, or the job for `--node ID` / `--chore ID`) gets MINUTES more from now, and its late fault clears |
+| `sisi recall [--all] [-n N] WORDS...` | Search the raw record of past sessions for turns holding every word, newest first (this project's; `--all`: every project) |
 | `sisi direct "…"` | Allow more direct tool calls this turn, with the reason |
+
+## Searching past sessions
+
+Rules are one-line summaries; the record they were distilled from says more. Each agent tool's hooks tell sisi where the
+session's transcript file is, and sisi notes it (`recall/sessions.jsonl` in your store: session, path, project folder, time,
+whether it was a worker's). `sisi recall WORDS...` then searches those files for turns holding every word (a quoted argument
+is a phrase), newest first:
+
+    sisi recall "build folder" worktree     # this project's sessions
+    sisi recall --all -n 20 linter          # every project, up to 20 hits (default 8)
+
+Each hit is the date, the project, `path:line` in the transcript, who spoke, and up to about 300 characters around the
+match, so the agent can open the file at that line for the rest. The index (`recall.db` in your store, readable by you
+alone) is brought up to date at each search, reading only what each file gained; nothing is indexed in a hook. It uses
+SQLite's FTS5 where the Python here has it and plain matching where not. Transcripts that are links, gone or not files are
+skipped, and if another search is indexing, this one searches what is already there. Deleting `recall.db` only costs a rebuild.
 
 ## Where things live
 
