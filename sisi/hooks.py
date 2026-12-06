@@ -95,6 +95,18 @@ def _begin(state, cwd):
         state.update(started=time.time(), project=store.project_key(cwd), snapshot=store.snapshot(cwd))
 
 
+def _transcript(s, sid, p, cwd, worker):
+    """Note where this session's raw record is, once per (session, path): `sisi recall` searches it."""
+    if (path := p["transcript_path"]) and s.get("transcript") != path:
+        s["transcript"] = path
+        try:
+            note = store.data("recall", "sessions.jsonl")
+            os.close(os.open(note, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600))  # the person's alone
+            store.append(note, json.dumps({"session": sid, "path": path, "cwd": store.project_root(cwd), "time": int(time.time()), "worker": bool(worker)}))
+        except OSError:
+            pass
+
+
 def _faults(cwd, gate=False, sid=""):
     if gate and not os.path.lexists(os.path.join(store.STATE, "core-faults", store.project_key(cwd) + ".json")):
         return ""
@@ -110,6 +122,7 @@ def tick(p):
         with store.session(sid) as s:
             _begin(s, cwd)
             worker = worker or bool(s.get("worker"))
+            _transcript(s, sid, p, cwd, worker)
         env = os.environ.get("CLAUDE_ENV_FILE")
         if env and re.fullmatch(r"[A-Za-z0-9_-]+", str(sid)):
             store.append(env, "export SISI_SESSION_ID=%s" % sid, once=True)  # so `sisi retro` knows its session
@@ -136,6 +149,7 @@ def prompt(p):
             if not s.get("prompts") and WORKER.search(p["prompt"][:2000]):
                 s["worker"] = True
             worker = worker or bool(s.get("worker"))
+            _transcript(s, sid, p, cwd, worker)
             worker or not p["prompt"].strip() or WORKER.search(p["prompt"][:2000]) or s.update(said=((s["said"] if isinstance(s.get("said"), list) else []) + [" ".join(p["prompt"].split())[:8000]])[-20:])  # the person's own words
             s["prompts"] = s.get("prompts", 0) + 1
             s.get("prompts_since") or s.update(began=time.time())  # the first request of a piece of work

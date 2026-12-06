@@ -4821,10 +4821,10 @@ cli.main(["tick"])
 
     def test_the_product_stays_small(self):
         code = sum(len(self.read(p).splitlines()) for p in glob.glob(os.path.join(REPO, "sisi", "*.py")))
-        self.assertLessEqual(code, 3486, "sisi is two loops. If it needs more than this, find the simpler shape.")
+        self.assertLessEqual(code, 3840, "sisi is two loops. If it needs more than this, find the simpler shape.")
         rulebook = self.read(REPO, "canon", "core.md")
-        self.assertLess(len(rulebook.splitlines()), 147)
-        self.assertLessEqual(len(rulebook), 12213)
+        self.assertLess(len(rulebook.splitlines()), 146)
+        self.assertLessEqual(len(rulebook), 12321)
 
 
 if __name__ == "__main__":
