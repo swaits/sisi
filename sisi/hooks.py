@@ -100,7 +100,9 @@ def _transcript(s, sid, p, cwd, worker):
     if (path := p["transcript_path"]) and s.get("transcript") != path:
         s["transcript"] = path
         try:
-            store.append(store.data("recall", "sessions.jsonl"), json.dumps({"session": sid, "path": path, "cwd": store.project_root(cwd), "time": int(time.time()), "worker": bool(worker)}))
+            note = store.data("recall", "sessions.jsonl")
+            os.close(os.open(note, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600))  # the person's alone
+            store.append(note, json.dumps({"session": sid, "path": path, "cwd": store.project_root(cwd), "time": int(time.time()), "worker": bool(worker)}))
         except OSError:
             pass
 

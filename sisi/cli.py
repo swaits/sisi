@@ -20,7 +20,7 @@ HELP = """sisi: a self-improvement loop for AI coding agents. README.md beside t
   sisi judge WORKER good|bad|floor|out WHY [--minutes N] [--newest] [--node ID | --chore ID]
           floor: passed the check, no measured reach (merges, counts as bad); `out`: WHY is the provider's own message
   sisi judge WORKER extend MINUTES WHY                     give a running job more time
-  sisi recall [--all] [-n N] WORDS...                      search the raw record of past sessions, newest first; --all: every project
+  sisi recall [--all] [-n N] WORDS... | --rule START       search what was said in past sessions, newest first (--all: every project); --rule: where a rule came from
   sisi direct REASON                                       allow yourself more direct tool calls this turn
   sisi install | uninstall | doctor                        rulebook and hooks into the agent tools here; show them
   sisi release | rollback | update                         make this copy the one in use; go back; fetch the newest
