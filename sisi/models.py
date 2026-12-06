@@ -566,22 +566,17 @@ def named(name):
 
 
 def swap(log, old, line):
-    """Under the append lock: remove the records equal to `old`, add `line`."""
-    def load(l):
-        try: return json.loads(l)
-        except ValueError: return None
+    """Under the append lock: remove the record `old` (written by judge: sorted keys), add `line`."""
     with open(log, "r+b", opener=lambda p, f: os.open(p, f | os.O_NOFOLLOW)) as f:
         fcntl.flock(f, fcntl.LOCK_EX)
-        keep = [l for l in f.read().decode("utf-8", "replace").splitlines() if l.strip() and load(l) != old]
+        keep = [l for l in f.read().decode("utf-8", "replace").splitlines() if l.strip() not in ("", json.dumps(old, sort_keys=True))]
         f.seek(0); f.truncate(); f.write(("\n".join(keep + [line]) + "\n").encode())
 
 
 def earlier(sid, model, key, jid):
     """This session's newest record of the model's job `jid` (`key`: node or chore) judged in the last 24 h; None when there is none."""
-    for o in reversed(store.records("outcomes.jsonl")):
-        try:
-            if o.get("session_id") == sid and o.get("model") == model and o.get(key) == jid and 0 <= time.time() - time.mktime(time.strptime(o["ts"], "%Y-%m-%dT%H:%M:%S")) < 86400: return o
-        except (KeyError, TypeError, ValueError, OverflowError): pass
+    since = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - 86400))
+    return next((o for o in reversed(store.records("outcomes.jsonl")) if (o.get("session_id"), o.get("model"), o.get(key)) == (sid, model, jid) and str(o.get("ts")) >= since), None)
 
 
 def drop(sid, w, node, chore, newest, cwd):
@@ -595,11 +590,9 @@ def drop(sid, w, node, chore, newest, cwd):
             return print("sisi judge: %s has %s; name the one you drop (--node ID, --chore ID or --newest). Nothing was changed." % (w, "%d open jobs" % len(jobs) if jobs else "no open job")) or 1
         k, x = jobs[-1 if newest else 0]
         s[k][w].remove(x)
+        k == "starts" and (n := _job_info(s, w, x)[0]).startswith("node ") and ((s.get("plan") or {}).get("state") or {}).pop(n[5:], None)  # its node is ready again
         k == "pending" and w in s.get("picked", []) and s["picked"].remove(w)
         isinstance(s.get("meta"), dict) and s["meta"].pop("%s %r" % (w, x), None)
-        for i, v in ((s.get("plan") or {}).get("state") or {}).items():
-            if isinstance(v, dict) and v.get("st") == "running" and v.get("worker") == w and v.get("since") == x and k == "starts":
-                del s["plan"]["state"][i]; break
         sync_late(s, cwd, sid, False)
     print("dropped one job of %s; no outcome was recorded." % w)
     return 0
@@ -653,12 +646,12 @@ def judge(args, cwd=None):
             elif chore is not None:  # --chore: the job started under this chore id
                 meta = s["meta"] if isinstance(s.get("meta"), dict) else {}
                 cand = next((t for t in open_ if isinstance(m := meta.get("%s %r" % (wkey, t)), dict) and m.get("chore") == chore), None)
-                if cand is None and not ext: prev = earlier(sid, model, "chore", chore)
+                prev = earlier(sid, model, "chore", chore) if cand is None and not ext else None
                 if cand is None and not prev:
                     infos = [_job_info(s, wkey, t) for t in open_ if type(t) in (int, float) and math.isfinite(t)]
                     jobs = ["%s (started %s)" % (tag, hhmm) if tag else "started %s" % hhmm for tag, _, hhmm in infos]
                     return print("sisi judge: chore %s is not an open job for %s (open: %s). Nothing was changed." % (chore, wkey, ", ".join(jobs) or "none")) or 1
-                if not ext and cand is not None: open_.remove(cand)
+                not ext and cand is not None and open_.remove(cand)
             else:
                 infos = [_job_info(s, wkey, t) for t in open_ if type(t) in (int, float) and math.isfinite(t)]
                 if not ext and not newest and len(infos) > 1 and any(f for _, f, _ in infos):  # several open jobs: never guess which one is meant
@@ -701,11 +694,10 @@ def judge(args, cwd=None):
     if sid: rec["session_id"] = sid
     if began is not None: rec["started"] = iso(began)
     if minutes: rec["minutes"] = minutes
-    node and rec.__setitem__("node", node); chore and rec.__setitem__("chore", chore)
-    prev and [rec.setdefault(k, prev[k]) for k in ("started", "minutes") if k in prev]
-    log = store.data("outcomes.jsonl")
-    if prev: swap(log, prev, json.dumps(rec, sort_keys=True))
-    else: store.append(log, json.dumps(rec, sort_keys=True))
+    rec.update({k: v for k, v in (("node", node), ("chore", chore)) if v})
+    rec.update({k: prev[k] for k in ("started", "minutes") if prev and k in prev and k not in rec})
+    log, line = store.data("outcomes.jsonl"), json.dumps(rec, sort_keys=True)
+    swap(log, prev, line) if prev else store.append(log, line)
     ok = store.commit("delegation judged", log)
     print("%s%s" % ("recorded: %d min%s." % (minutes, note) if minutes else "recorded, not timed.", "" if ok else " (store commit failed)"))
     prev and print("replaced the earlier %s verdict on this job." % prev.get("verdict"))
