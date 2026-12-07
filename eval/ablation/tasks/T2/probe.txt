@@ -1,0 +1,2 @@
+tests.test_plan.Plan.test_plan_brief_is_a_chore_built_from_done_with_the_total_cost_rule
+tests.test_plan.Plan.test_a_mid_graph_join_takes_the_slow_check_and_its_header_names_the_branches_to_merge
