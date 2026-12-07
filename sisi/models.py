@@ -422,8 +422,18 @@ def choose(text, cls, skip=(), review=None, rand=None, speed=None, gone=None, no
     return left[-1]
 
 
+def worker_session(cmd, cwd=None):
+    """True (after saying so) when the session typing `sisi CMD` is a worker's: the lead records done, picks and retros. An unknown session is allowed."""
+    try:
+        s = json.loads(store.read(store._session_path(store.current_session(cwd or os.getcwd()))) or "{}")
+    except (ValueError, TypeError, OSError):
+        return False
+    return bool(isinstance(s, dict) and s.get("worker") and print("sisi %s: this is a worker session; the lead records this. Report it in your answer instead." % cmd) is None)
+
+
 def pick(args, cwd=None, rand=None):
     """`sisi pick routine|ordinary|hard|deep [--review-of WORKER] [--not WORKER ...] [--limit MINUTES] [--branch NAME]`: the wheel gives one worker."""
+    if worker_session("pick", cwd): return 1
     node = None
     if args[:1] == ["--node"]:  # the class and branch come from the plan node
         from . import plan
@@ -664,6 +674,8 @@ def judge(args, cwd=None):
             if ext:
                 if not ok_t: return print("sisi judge: no open job for %s." % args[0]) or 1
                 lim, m, k = max(0, int((now - cand) / 60)) + int(args[2]), (s["meta"] if isinstance(s.get("meta"), dict) else {}), "%s %r" % (wkey, cand)
+                if isinstance(m.get(k), dict) and m[k].get("extended"):
+                    return print("sisi judge: %s's job was extended once already; judge it (`sisi judge %s out|bad ...`) or give its brief to another worker." % (args[0], args[0])) or 1
                 m[k], s["meta"] = {**(m[k] if isinstance(m.get(k), dict) else {}), "limit": lim, "extended": now, "reason": retro.clean(args[3])}, m
                 isinstance(s.get("reminded"), list) and s.__setitem__("reminded", [x for x in s["reminded"] if x != [wkey, cand]])
                 return sync_late(s, cwd, sid, False) or print("extended %s limit to %d min." % (wkey, lim)) or 0
