@@ -1,5 +1,5 @@
 """Where sisi keeps things, and the few file operations the rest uses."""
-import contextlib, fcntl, hashlib, json, os, re, stat, subprocess
+import contextlib, fcntl, hashlib, json, os, re, shutil, stat, subprocess
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 HOME = os.path.expanduser("~")
@@ -122,7 +122,8 @@ def git(args, cwd, timeout=15):
 def commit(message, *paths, put=None):
     """One commit in the person's store holding only these paths, so the change can be undone on its own. `put` ({path: text})
     is written under the lock and committed too: another process's `git add` never reads a file as it is replaced."""
-    history()
+    if not history():
+        return False  # no store of its own: git here would act on a repository around it
     with lock("store"):
         [write(p, text) for p, text in (put or {}).items()]
         rel = [os.path.relpath(p, DATA) for p in (*paths, *(put or {}))]
@@ -139,11 +140,21 @@ def settle(*paths):
 
 
 def history():
-    """Start the store's git history once, holding the rules as they are, so no undo goes back past them."""
-    if not os.path.isdir(os.path.join(DATA, ".git")):
+    """Start the store's git history once, holding the rules as they are, so no undo goes back past them. It is built to
+    one side and renamed in whole, so a `.git` there is always a finished one. True when the store has it."""
+    done = os.path.join(DATA, ".git")
+    if not os.path.lexists(done):
         with lock("store"):
-            os.path.isdir(os.path.join(DATA, ".git")) or [git(a, DATA) for a in (["init", "-q"], ["add", "-A", "--", "rules"], [
-                "-c", "user.name=sisi", "-c", "user.email=sisi@localhost", "commit", "-q", "--allow-empty", "-m", "rules before sisi kept history"])]
+            if not os.path.lexists(done):
+                new = os.path.join(DATA, ".git.new")
+                shutil.rmtree(new, ignore_errors=True)  # left by a creator that was killed
+                at = ["--git-dir=" + os.path.join(new, ".git"), "--work-tree=" + DATA]
+                git(["init", "-q", new], DATA)
+                git(at + ["add", "-A", "--", "rules"], DATA)
+                if git(at + ["-c", "user.name=sisi", "-c", "user.email=sisi@localhost", "commit", "-q", "--allow-empty", "-m", "rules before sisi kept history"], DATA)[0] == 0:
+                    os.rename(os.path.join(new, ".git"), done)
+                shutil.rmtree(new, ignore_errors=True)
+    return os.path.lexists(done)
 
 
 _roots = {}
