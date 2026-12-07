@@ -580,12 +580,12 @@ def organize_record(answer_file, cwd):
 def revert():
     """Undo the last learn, retro or organize (a project's list only while it holds what that change left); not a move between levels."""
     files = ("rules/user.md", "rules/core.md", "rules/last-project.json", "rules/owner.log", "rules/organized.json", DROPS, PROBLEMS)
-    advice = " (edit by hand or restore with git)"
-    if os.path.isdir(os.path.join(store.DATA, ".git")) and store.git(["status", "--porcelain", "--", *files], store.DATA)[1].strip():
+    advice, own = " (edit by hand or restore with git)", os.path.isdir(os.path.join(store.DATA, ".git"))
+    if own and store.git(["status", "--porcelain", "--", *files], store.DATA)[1].strip():
         return "the store has uncommitted rule changes, so the previous change cannot be undone" + advice
-    rc, out = store.git(["log", "-1", "--format=%H %s", "--name-only", "--", *files], store.DATA)
+    rc, out = store.git(["log", "-1", "--format=%H %s", "--name-only", "--", *files], store.DATA) if own else (1, "")
     if rc != 0 or not out.strip():
-        return "there is no change to the learned rules to undo"
+        return "there is no change to the learned rules to undo" if own else "the store has no git history of its own, so there is nothing to undo"
     (commit, _, subject), changed = out.splitlines()[0].partition(" "), out.splitlines()[1:]
     redo = len(re.match(r'(Revert ")*', subject).group(0)) // 8 % 2
     # every change that writes a project list or moves a rule writes this record, so it is read even when its bytes did not change
