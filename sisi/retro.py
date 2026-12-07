@@ -6,7 +6,7 @@ from . import rules, store
 DONE_USAGE = """usage: sisi done --goal "<the goal in their words, 5+ words>" --check "<a check that can fail, 4+ words>" [--check ...] \\
                   --next "<what they will need next and what you do about it: now, room, follow-up or drop; 4+ words>"
        sisi done --pass N "<evidence>" | --fail N "<why>"      sisi done: show it"""
-FLAGS = ("--gap", "--cause", "--improve", "--no-gap", "--later", "--scope", "--level", "--term", "--better", "--problem")
+FLAGS = ("--gap", "--cause", "--improve", "--no-gap", "--later", "--scope", "--level", "--term", "--better", "--problem", "--as", "--by")
 TERMS = {"value": "what the person wanted", "evidence": "verified by checks that fit the risk", "time": "elapsed time",
          "cost": "compute and tool cost", "attention": "the person's attention", "learning": "getting better at the next piece of work"}
 TERM_HELP = "--term is one of: %s." % ", ".join(TERMS)
@@ -14,8 +14,9 @@ clean = store.clean
 USAGE = """Record one of these:
   sisi retro --gap "<where the work fell short of the objective, with the evidence>" \\
              --cause "<the root cause>" \\
-             --improve "<the instruction that would have prevented it, worded as a rule>" --term TERM --problem N|"..." --level core|user|project
+             --improve "<the instruction that would have prevented it, worded as a rule>" --term TERM --problem N|"..." --level core|user|project [--as drop|check|rule [--by "<what enforces it>"]]
       Cite an existing problem number N from the list above, or give new words to open one. The improvement becomes a rule at once: --level project: this git repo only; user: all your work; core: queued for the sisi product (a user rule until it is in the product). --scope works as --level.
+      --as sorts the improvement: drop when the code already does it; check when a test, hook or command can enforce it (build that, then record --as check --by "tests/file.py::name | hook name | sisi command"); rule (default) only for judgement.
   sisi retro --no-gap "<what shows the work met the objective>" --term TERM \\
              --better "<one concrete thing that would have scored better on that term, 5+ words>"
       TERM is where the work fell short, or could most have scored better: %s.
@@ -247,7 +248,7 @@ def run(args, cwd=None):
     if not args:
         return report(sid, cwd) or 0
     opt = _options(args)
-    scope, level, term, better, problem = [(opt or {}).pop(k, None) for k in ("scope", "level", "term", "better", "problem")]
+    scope, level, term, better, problem, how, by = [(opt or {}).pop(k, None) for k in ("scope", "level", "term", "better", "problem", "as", "by")]
     if level and scope and level != scope:
         print("sisi retro: --level %s and --scope %s disagree; give one of them." % (level, scope))
         return 1
@@ -263,6 +264,12 @@ def run(args, cwd=None):
         return 1
     if kind == "gap" and (why := rules.refuse_level(scope, cwd, "sisi retro --gap ...")):
         print("sisi retro: " + why)
+        return 1
+    if kind != "gap" and (how or by) or how not in (None, "drop", "check", "rule"):
+        print("sisi retro: --as drop|check|rule goes only with --gap.")
+        return 1
+    if (how == "check") != bool(by):
+        print('sisi retro: --as check needs --by "<what enforces it: tests/file.py::name | hook name | sisi command>"; --by goes only with --as check.')
         return 1
     if kind != "gap" and problem is not None:
         print("sisi retro: --problem goes only with --gap.")
@@ -283,7 +290,7 @@ def run(args, cwd=None):
             print(why + ("\nknown problems (most recent first):\n" + "\n".join(plines) + "\nRe-run with --problem N (one of the numbers above) or --problem \"<new problem name>\"."
                          if plines else "\nknown problems: none yet.\nRe-run with --problem \"<new problem name>\"."))
             return 1
-    opt.update({"term": term, "problem": prob["name"]} if kind == "gap" else {"term": term, "better": clean(better)} if kind == "no-gap" else {})
+    opt.update({"term": term, "problem": prob["name"], **({"as": how, "by": by} if how == "check" else {"as": how} if how == "drop" else {})} if kind == "gap" else {"term": term, "better": clean(better)} if kind == "no-gap" else {})
     left = ""
     if sid:
         with store.session(sid) as s:
@@ -313,10 +320,10 @@ def run(args, cwd=None):
         else:
             print("opened problem %d '%s'." % (prob["num"], prob["name"]))
         try:
-            added, warn = rules.add(opt["improve"], scope, "retro", cwd, problem=prob["num"])
+            added, warn = rules.add(opt["improve"], scope, "retro", cwd, problem=prob["num"]) if how in (None, "rule") else (None, "recorded as %s%s: no rule added." % (how, " by " + by if by else ""))
             print(warn or ("recorded. In force from the next session%s: %s" % (
                 " in every project" if scope == rules.USER else " in this project", added) if scope != rules.CORE else "recorded, queued for the product: %s" % added))
-            print(rules.filed(scope, opt["improve"], cwd))
+            how in (None, "rule") and print(rules.filed(scope, opt["improve"], cwd))
         except OSError as e:
             print("recorded, but could not write %s (%s)." % (rules.path(scope, cwd) or cwd, e))
         if misses >= 2:

@@ -116,17 +116,16 @@ evidence and completion.
 
 ## 8. Close with a retro
 
-When work ends, the lead runs `sisi retro` to see what happened and known problems. Set it against the
-objective by term: where did work fall short, why, and what instruction prevents it? Record
-`sisi retro --gap … --cause … --improve … --term T --problem N|"<name>" --level L` (`--gap` needs `--problem`: cite `N` or name
-a new one; each citation after opening is a miss; the 2nd miss opens a fault). The improvement becomes a rule
-at once, at the --level you name: core (every sisi user; queued), user (how this person works across
-projects), or project (`.sisi/rules.md` at root, in git its main checkout's). Name the root cause, not general
-advice. Prefer a rule that makes next work do more by itself over a caution; a caution says what stays allowed
-without asking. Work can always be done better: when nothing fell short, name the one thing that would have
-scored better (`--no-gap … --term T --better …`). Record a stated lasting preference in the person's words at
-once: `sisi learn --level L`. When session start says rules need organizing, have a cheap worker do it in the
-background.
+When work ends, the lead runs `sisi retro`: what happened, known problems. Set it against the objective by term: where it
+fell short, why, what prevents it? Record `sisi retro --gap … --cause … --improve … --term T --problem
+N|"<name>" --level L` (`--gap` needs `--problem`: cite `N` or name a new one; each citation after opening is a miss, the
+2nd opens a fault). Sort the improvement first: `--as check --by …` if a test, hook or command can enforce it
+(build it), `--as drop` if code does it, `--as rule` only for judgement. A rule lands at once at
+--level: core (all sisi users; queued), user (this person, all projects), project (`.sisi/rules.md` at root, in git its
+main checkout's). Name the root cause, not general advice. Word a rule to do more by itself, not caution (a caution
+says what stays allowed without asking). Nothing fell short? Work can be better: name the one thing
+that would have scored better (`--no-gap … --term T --better …`). Record a stated lasting preference in their words at
+once: `sisi learn --level L`. When session start says rules need organizing, a cheap worker does it in the background.
 
 ## 9. Fix what you see
 
@@ -135,11 +134,11 @@ result, a mess. In that turn, start its fix, or name its blocker and what would 
 or working around it is not a fix. Fix the cause, not the symptom: ask why it happened, what else the same
 cause breaks, and whether your work fed it. What your work makes (copies, checkouts, branches, build output,
 background jobs) is yours to clear once no running job uses it. Each building worker gets its own checkout and
-build folder, and all build at once: no turns on one lock or shared build folder unless the build tool is
-known safe for it. Set how many build at once from measuring what each piece needs and the machine has free
-(CPU, memory, disk per checkout and build folder): never one unless a measurement says so. A brief names what
+build folder; all build at once: no turns on one lock or shared build folder unless the build tool is
+known safe. Set how many build at once by measuring what each piece needs and the machine has free
+(CPU, memory, disk per checkout and build folder); never one unless measured. A brief names what
 its worker may create; remove that, unasked, when the piece merges or is dropped. Cleaning up is the answer to
 disk use, not fewer workers. Record a fault with `sisi fault "<what is wrong>"`; for a resource fault name the
-measured cause first, and never cut parallelism unless a measurement blames that. With hooks, sisi
+measured cause first; never cut parallelism unless a measurement blames it. With hooks, sisi
 shows open faults at every request and twice sends you back from ending a turn on one with no fix started or
 blocker named. A worker fixes what its brief covers and reports the rest. Never wait to be told.

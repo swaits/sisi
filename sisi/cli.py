@@ -6,7 +6,7 @@ HELP = """sisi: a self-improvement loop for AI coding agents. README.md beside t
   sisi done --goal G --check C [--check C ...] --next N    record what done means; nothing starts before
   sisi done [--pass N EVIDENCE | --fail N WHY]             give a check its verdict; alone shows it
   sisi fault [TEXT | --started|--blocked|--fixed N NOTE]   open faults in this project; alone lists them
-  sisi retro [--gap G --cause C --improve I --term T --problem N|NAME --level core|user|project]
+  sisi retro [--gap G --cause C --improve I --term T --problem N|NAME --level core|user|project [--as drop|check|rule [--by X]]]
   sisi retro --no-gap TEXT --term T --better B | --later TEXT
   sisi learn --level core|user|project TEXT [--means HOW]  the person's own words become a rule at once
   sisi rules [organize [--record FILE] | revert]           the learned rules; have them organized; undo a change
