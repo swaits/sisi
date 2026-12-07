@@ -230,6 +230,7 @@ def _apply(msg, change, record):
     """Write {path: (before, after)}, files outside the store first, then one store commit with `record`; a failed write or commit restores every file before reporting."""
     rp = store.data("rules", "last-project.json")
     backs = list(change.items())
+    store.settle(rp, *filter(_in_store, change))
     def _undo():
         for p, (b, a) in backs:
             with contextlib.suppress(OSError):
@@ -292,6 +293,7 @@ def add(text, scope, source, cwd=None, log=None, means="", raw=None, problem=Non
     scope == PROJECT and not dest and _check_writable(dest)
     store.history()
     with store.lock(dest if scope == PROJECT else "user"):
+        store.settle(store.data("rules", "last-project.json") if scope == PROJECT else dest, store.data("rules", "sources.jsonl"), *(log or ())[:1])
         if scope != PROJECT:
             [store.append(dest, l) for l in [line, *more]]
         else:

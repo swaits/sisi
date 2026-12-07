@@ -131,6 +131,13 @@ def commit(message, *paths, put=None):
                  git(["-c", "user.name=sisi", "-c", "user.email=sisi@localhost", "commit", "-q", "-m", message, "--"] + rel, DATA)[0] == 0))
 
 
+def settle(*paths):
+    """Before sisi writes these store files, commit by itself what is already uncommitted in them, so undoing sisi's change leaves it."""
+    history()
+    dirty = [p for p in paths if git(["status", "--porcelain", "--", os.path.relpath(p, DATA)], DATA)[1]]
+    return not dirty or commit("rules changed outside sisi", *dirty)
+
+
 def history():
     """Start the store's git history once, holding the rules as they are, so no undo goes back past them."""
     if not os.path.isdir(os.path.join(DATA, ".git")):
