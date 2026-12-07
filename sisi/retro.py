@@ -242,6 +242,17 @@ def _words(opt, key, least):
     return len((opt.get(key) or "").split()) >= least
 
 
+def _enforcer(by, cwd):
+    """Why `by` (PATH::NAME) is not a plain file under the git root holding NAME as a word, or ""."""
+    top = os.path.realpath(store.git(["rev-parse", "--show-toplevel"], cwd)[1].strip() or cwd)
+    path, _, name = by.partition("::")
+    full = os.path.normpath(os.path.join(top, path))
+    if not (path and name and full.startswith(top + os.sep) and os.path.realpath(full) == full and os.path.isfile(full)):
+        return "%r is not PATH::NAME of a plain file inside the project." % by[:80]
+    with open(full, errors="replace") as f:
+        return "" if re.search(r"(?<!\w)%s(?!\w)" % re.escape(name), f.read(1 << 21)) else "%s does not contain %s." % (path, name)
+
+
 def run(args, cwd=None):
     cwd = cwd or os.getcwd()
     sid = store.current_session(cwd)
@@ -265,11 +276,15 @@ def run(args, cwd=None):
     if kind == "gap" and (why := rules.refuse_level(scope, cwd, "sisi retro --gap ...")):
         print("sisi retro: " + why)
         return 1
-    if kind != "gap" and (how or by) or how not in (None, "drop", "check", "rule"):
-        print("sisi retro: --as drop|check|rule goes only with --gap.")
+    if kind != "gap" and (how or by is not None):
+        print("sisi retro: --as and --by go only with --gap.")
         return 1
-    if (how == "check") != bool(by):
-        print('sisi retro: --as check needs --by "<what enforces it: tests/file.py::name | hook name | sisi command>"; --by goes only with --as check.')
+    if how not in (None, "drop", "check", "rule"):
+        print("sisi retro: --as is drop, check or rule.")
+        return 1
+    if (how in ("check", "drop")) != (by is not None) or by is not None and (bad := _enforcer(by, cwd)):
+        print('sisi retro: --as check|drop needs --by "PATH::NAME" (a file in this project and a name in it, e.g. tests/test_x.py::test_y), and --by goes only with them.'
+              + (" " + bad if by is not None else ""))
         return 1
     if kind != "gap" and problem is not None:
         print("sisi retro: --problem goes only with --gap.")
@@ -290,7 +305,7 @@ def run(args, cwd=None):
             print(why + ("\nknown problems (most recent first):\n" + "\n".join(plines) + "\nRe-run with --problem N (one of the numbers above) or --problem \"<new problem name>\"."
                          if plines else "\nknown problems: none yet.\nRe-run with --problem \"<new problem name>\"."))
             return 1
-    opt.update({"term": term, "problem": prob["name"], **({"as": how, "by": by} if how == "check" else {"as": how} if how == "drop" else {})} if kind == "gap" else {"term": term, "better": clean(better)} if kind == "no-gap" else {})
+    opt.update({"term": term, "problem": prob["name"], **{k: v for k, v in (("as", how), ("by", by)) if v}} if kind == "gap" else {"term": term, "better": clean(better)} if kind == "no-gap" else {})
     left = ""
     if sid:
         with store.session(sid) as s:
@@ -320,7 +335,7 @@ def run(args, cwd=None):
         else:
             print("opened problem %d '%s'." % (prob["num"], prob["name"]))
         try:
-            added, warn = rules.add(opt["improve"], scope, "retro", cwd, problem=prob["num"]) if how in (None, "rule") else (None, "recorded as %s%s: no rule added." % (how, " by " + by if by else ""))
+            added, warn = rules.add(opt["improve"], scope, "retro", cwd, problem=prob["num"]) if how in (None, "rule") else (None, "recorded as %s by %s: no rule added%s." % (how, by, " at %s level" % scope if scope else ""))
             print(warn or ("recorded. In force from the next session%s: %s" % (
                 " in every project" if scope == rules.USER else " in this project", added) if scope != rules.CORE else "recorded, queued for the product: %s" % added))
             how in (None, "rule") and print(rules.filed(scope, opt["improve"], cwd))
