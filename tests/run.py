@@ -3,7 +3,7 @@
 Each process runs part of one test module: a big module is cut into shards that take every n-th test, so one long
 module does not set the wall time. A shard that fails, dies or never reports its counts fails the run.
 
-    python3 tests/run.py            the whole suite, one process per CPU
+    python3 tests/run.py            the whole suite, one process per idle CPU (at least four)
     python3 tests/run.py -j 4       at most four at once
 """
 import glob, os, re, subprocess, sys, time, unittest
@@ -62,6 +62,13 @@ def report(job, r):
     print("\n".join(lines), flush=True)
 
 
+def idle_cpus():
+    """One process per CPU not already busy, at least four: more only add to an overloaded machine's load, and four
+    already took 39 minutes at load 90 to 130, so fewer would likely pass a release's hour."""
+    cpus = os.cpu_count() or 4
+    return min(cpus, max(4, cpus - round(os.getloadavg()[0])))
+
+
 def main(jobs):
     began, ran, skipped, bad = time.time(), 0, 0, []
     todo = shards()
@@ -88,4 +95,4 @@ if __name__ == "__main__":
     sys.path[0] = REPO  # as `python3 -m unittest` has it: `sisi` and `tests` import from the checkout
     if sys.argv[1:2] == ["--shard"]:
         sys.exit(shard(sys.argv[2], int(sys.argv[3]), int(sys.argv[4])))
-    sys.exit(main(int(sys.argv[2]) if sys.argv[1:2] == ["-j"] else os.cpu_count() or 4))
+    sys.exit(main(int(sys.argv[2]) if sys.argv[1:2] == ["-j"] else idle_cpus()))
