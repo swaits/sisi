@@ -4823,8 +4823,8 @@ cli.main(["tick"])
         code = sum(len(self.read(p).splitlines()) for p in glob.glob(os.path.join(REPO, "sisi", "*.py")))
         self.assertLessEqual(code, 3927, "sisi is two loops. If it needs more than this, find the simpler shape.")
         rulebook = self.read(REPO, "canon", "core.md")
-        self.assertLess(len(rulebook.splitlines()), 146)
-        self.assertLessEqual(len(rulebook), 12321)
+        self.assertLessEqual(len(rulebook.splitlines()), 121)
+        self.assertLessEqual(len(rulebook), 9833)
 
 
 if __name__ == "__main__":
