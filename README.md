@@ -174,6 +174,7 @@ Rules live at three levels:
 Settings go under `"core"` in `config.json` in your store: `gate`, `meter`, `direct_calls` (8),
 `direct_extension` (8), `rules_lines` (30), `rules_chars` (4000), `organize_after` (8), `research_days` (7), `offered_hours` (24: hours before a saved list of offered models is stale), `worker_minutes` (90: a delegation is late after this many minutes, or its own `--limit`),
 `shell_workers` (false), `retro_minutes` (5: work that passed every check, delegated nothing and took less than this many minutes from `sisi done` closes without a retro),
+`deny_shell` (a list of `[regex, message]` pairs: a shell command matching one is denied with its message, or only reminded when `enforce` is false; the default stops a broad `pkill -f`/`killall` and a `git push` piped into a filter; set your own list to replace it, e.g. `["^(?!prlimit --core=1:1 -- )(make|cargo)\\b", "prefix builds with prlimit"]` to require a prefix on build commands),
 `disk_free_percent` (20), `disk_drop_percent` (5: of the disk, held by this repository's linked worktrees), `checkouts` (8; setting any of these three to 0 turns that tripwire off). Workers are started with the host's own delegation tool, so by default a shell command
 that starts a worker (`opencode`, `muse`, `agy`: the first word of a command line in your models table) gets a
 note. Set `"shell_workers": true` to allow it: it is then free on the meter, and needs a pick like any

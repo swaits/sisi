@@ -23,7 +23,9 @@ GIT_ERROR = ""  # why the last git call that failed did: the first line of its s
 DEFAULTS = {"gate": True, "meter": True, "direct_calls": 8, "direct_extension": 8,
             "rules_lines": 30, "rules_chars": 4000, "organize_after": 8, "audit_after": 12, "research_days": 3, "shell_workers": False, "enforce": True,
             "worker_minutes": 90, "retro_minutes": 5, "disk_free_percent": 20, "disk_drop_percent": 5, "checkouts": 8,
-            "auto_update": True, "update_hours": 24, "update_url": "https://github.com/swaits/sisi", "offered_hours": 24}
+            "auto_update": True, "update_hours": 24, "update_url": "https://github.com/swaits/sisi", "offered_hours": 24,
+            "deny_shell": [[r"\b(pkill\s+-f|killall)\b", "kill a worker by its exact PID after checking its output is not wanted; never a broad pkill -f or killall"],
+                           [r"\bgit\s+push\b(?:[^|;&\n]|&(?!&))*\|(?!\|)", "gate a push on its own exit code; never pipe it into a filter that hides a failure"]]}
 
 def config():
     cfg = dict(DEFAULTS)

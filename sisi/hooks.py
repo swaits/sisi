@@ -177,13 +177,29 @@ def screen_brief_without_look(text):
     return bool(MAKING.search(t)) and len({m.lastindex for m in _SCREEN.finditer(t)}) >= 2 and not LOOK_LINE.search(t) and len({m.lastindex for m in GROUPS.finditer(t)}) < 3
 
 
+def _shell_rule(cfg, command):
+    """The message of the first deny_shell [regex, message] pair the command matches (a bad pair is skipped), else ''."""
+    for pair in cfg["deny_shell"] if isinstance(cfg["deny_shell"], list) else ():
+        try:
+            if re.search(pair[0], command):
+                return "sisi: %s (deny_shell in config.json)" % pair[1]
+        except (re.error, TypeError, LookupError):
+            pass
+    return ""
+
+
 def watch(p):
     """Before a tool call by the lead: count it, record delegations, and remind when off-course (never blocking)."""
     sid, tool, ti = p["session_id"], p["tool_name"].lower(), p["tool_input"]
-    if p["hook_event_name"] not in ("", "PreToolUse") or not sid or p["subagent"]:
+    if p["hook_event_name"] not in ("", "PreToolUse") or not sid:
         return 0
     kind, cfg = tool_class(tool), store.config()
     command = next((v for k in ("command", "cmd", "CommandLine") if isinstance(v := ti.get(k), str) and v), "")
+    if kind == "shell" and not own(command) and (hit := _shell_rule(cfg, command)):  # lead, worker and subagent alike
+        out = {"permissionDecision": "deny", "permissionDecisionReason": hit} if cfg["enforce"] else {"additionalContext": hit}
+        return print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", **out}})) or 0
+    if p["subagent"]:
+        return 0
     notes, deny = [], []
     with store.session(sid) as s:
         _begin(s, p["cwd"] or os.getcwd())
