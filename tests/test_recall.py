@@ -119,6 +119,18 @@ class Recall(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("usage:", out)
 
+    def test_identical_copies_of_a_quoted_line_are_one_result_with_a_count_and_the_original_is_still_shown(self):
+        rule = "- re: colours. It looks like vomit [owner 2026-11-27]"
+        copies = [claude("user", "Task %d.\n\nRules:\n%s\n%s" % (i, "- keep it simple\n" * 8, rule), "2026-12-01T10:00:%02dZ" % i) for i in range(50)]
+        t = self.transcript("dupes.jsonl", [claude("user", "the colours: it looks like vomit to me", "2026-11-27T10:00:00Z")] + copies)
+        self.hook("tick", sid="s5", transcript_path=t)
+        out = self.recall("--all", "looks like vomit")
+        hits = [l for l in out.splitlines() if not l.startswith(" ")]
+        self.assertEqual([l.split()[-2:] for l in hits], [["%s:51" % t, "user"], ["%s:1" % t, "user"]], out)
+        self.assertIn("(50 copies, first 2026-12-01)", out)
+        self.assertEqual(out.count("copies"), 1)
+        self.assertEqual(len(self.recall("--all", "-n", "1", "looks like vomit").splitlines()), 2)  # -n counts results, not copies
+
     def test_a_long_turn_is_shown_as_a_short_piece_around_the_match(self):
         t = self.transcript("long.jsonl", [claude("user", "lorem " * 400 + "the marmot rule " + "ipsum " * 400, "2026-11-02T10:00:00Z")])
         self.hook("tick", sid="s5", transcript_path=t)

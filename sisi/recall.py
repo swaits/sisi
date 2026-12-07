@@ -6,7 +6,7 @@ import collections, contextlib, fcntl, glob, heapq, itertools, json, os, re, sql
 from . import store
 
 FTS = "CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(text, content='', columnsize=0)"
-CAP, TURN, BUDGET, LIST = 4 << 20, 64000, 3.0, 20000  # the longest line read, in bytes; the most text indexed of one message; seconds spent indexing or scanning a call; the most transcripts listed beside a noted one's folder
+CAP, TURN, BUDGET, LIST, ROWS = 4 << 20, 64000, 3.0, 20000, 3000  # the longest line read, in bytes; the most text indexed of one message; seconds spent indexing or scanning a call; the most transcripts listed beside a noted one's folder; the most matches read back, newest first, for one search
 TOKEN, CONTROL = re.compile(r"[^\W_]+"), re.compile("[\x00-\x1f\x7f-\x9f]")
 USAGE = "usage: sisi recall [--all] [-n N] WORDS...   (messages of past sessions holding every word; a quoted argument is a phrase)\n       sisi recall [-n N] --rule START   (where a rule starting so was learned)"
 
@@ -225,10 +225,21 @@ def _index(db, noted, deadline):
         return done, len(noted)
 
 
+def _find(text, word):
+    """Where the word (a phrase's words in a row, anything but letters and digits between) is in the text, in any case, as a match or None."""
+    return re.search(r"(?<![^\W_])%s(?![^\W_])" % r"[\W_]+".join(map(re.escape, TOKEN.findall(word))), text, re.I)
+
+
 def _hit(text, words):
     """Every word (a quoted argument is a phrase) is in the text, whole words in a row, in any case, accents ignored as FTS5 ignores them."""
     fold = lambda x: " ".join(TOKEN.findall("".join(c for c in unicodedata.normalize("NFKD", x.lower()) if not unicodedata.combining(c))))
-    return all(" %s " % fold(w) in " %s " % fold(text) for w in words)
+    return all(_find(text, w) for w in words) or all(" %s " % fold(w) in " %s " % fold(text) for w in words)  # the quick look finds the words as written
+
+
+def _line(text, words):
+    """What makes two turns copies of each other: the line of the text holding the first word found (all of the text if none), spaces squeezed."""
+    at = min([m.start() for w in words if (m := _find(text, w))], default=None)
+    return " ".join((text if at is None else text[:at].rsplit("\n", 1)[-1] + text[at:].split("\n", 1)[0]).split())
 
 
 def _piece(text, words, wide=300):
@@ -253,15 +264,16 @@ def _indexed(words, project, noted, deadline, n):
     db = _open()
     try:
         got = _index(db, noted, deadline)
-        q = "SELECT f.path, t.line, t.off, f.project, t.role, t.time FROM words JOIN turns t ON t.id = words.rowid JOIN files f ON f.id = t.file WHERE words MATCH ?%s ORDER BY t.time DESC, t.id DESC LIMIT 1000" % (" AND f.project = ?" if project else "")
+        q = "SELECT f.path, t.line, t.off, f.project, t.role, t.time FROM words JOIN turns t ON t.id = words.rowid JOIN files f ON f.id = t.file WHERE words MATCH ?%s ORDER BY t.time DESC, t.id DESC LIMIT ?" % (" AND f.project = ?" if project else "")
         try:
-            rows, out = db.execute(q, [" AND ".join('"%s"' % w.replace('"', '""') for w in words)] + ([project] if project else [])), []
-            for path, line, off, proj, role, when in rows:
-                if len(out) < n and (t := _back(path, off, words)):
-                    out.append((when, proj, path, line, role, _piece(t[1], words)))
+            rows, out = db.execute(q, [" AND ".join('"%s"' % w.replace('"', '""') for w in words)] + ([project] if project else []) + [ROWS]), {}
+            for path, line, off, proj, role, when in rows:  # newest first: turns with the same matched line are one result, the newest, with their count and the oldest date
+                if t := _back(path, off, words):
+                    g = out.setdefault(_line(t[1], words), [when, proj, path, line, role, _piece(t[1], words), 0, 0])
+                    g[6:] = g[6] + 1, when
         except sqlite3.OperationalError:
-            out = []  # words with nothing in them to look for
-        return out, "indexed %d of %d transcripts; run again to finish" % got if got and got[0] < got[1] else ""
+            out = {}  # words with nothing in them to look for
+        return list(out.values())[:n], "indexed %d of %d transcripts; run again to finish" % got if got and got[0] < got[1] else ""
     finally:
         db.close()
 
@@ -332,8 +344,8 @@ def run(args, cwd=None):
         return 1
     if count > len(noted):
         _compact(store.data("recall", "sessions.jsonl"))
-    for t, proj, path, line, role, piece in out:
-        print(CONTROL.sub(" ", "%s %s %s:%s %s" % (time.strftime("%Y-%m-%d %H:%M", time.localtime(t)), os.path.basename(proj) or proj, path, line, role)) + "\n    " + piece)
+    for t, proj, path, line, role, piece, *more in out:
+        print(CONTROL.sub(" ", "%s %s %s:%s %s" % (time.strftime("%Y-%m-%d %H:%M", time.localtime(t)), os.path.basename(proj) or proj, path, line, role)) + "\n    " + piece + (" (%d copies, first %s)" % (more[0], time.strftime("%Y-%m-%d", time.localtime(more[1]))) if more and more[0] > 1 else ""))
     out or print("No past message %s holds all of that." % ("in any project" if everywhere else "in this project's sessions") + ("" if everywhere else " `sisi recall --all WORDS...` searches every project."))
     note and print(note)
     return 0
