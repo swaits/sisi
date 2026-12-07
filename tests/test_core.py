@@ -1933,19 +1933,20 @@ cli.main(["tick"])
                 st = json.load(f)
                 st["starts"]["sonnet"] = starts
                 f.seek(0), f.truncate(), json.dump(st, f)
-        t0 = time.time() - 30 * 60 - 5
+        fresh = lambda: time.time() - 30 * 60 - 30  # re-read before each judge: a slow machine never moves the minute
+        t0 = fresh()
         self.assertEqual(delegate() + delegate(), (0, 0, 0, 0))                            # two jobs of one worker at once
-        open_starts([t0, t0 + 600])                                                      # the second began ten minutes after the first
+        t0 = fresh(); open_starts([t0, t0 + 600])                                        # the second began ten minutes after the first
         rc, out, _ = judge()                                                             # half an hour after the first
         self.assertEqual((rc, out.strip(), self.outcomes()[-1]["minutes"]), (0, line(30, t0, 1), 30))
         self.assertEqual(self.state()["starts"]["sonnet"], [t0 + 600])
-        open_starts([t0])                                                                # ten minutes later: the second has run half an hour
+        t0 = fresh(); open_starts([t0])                                                  # ten minutes later: the second has run half an hour
         rc, out, _ = judge()
         self.assertEqual((rc, out.strip(), self.outcomes()[-1]["minutes"]), (0, line(30, t0, 0), 30))
         self.assertEqual(self.state()["starts"]["sonnet"], [])
         self.assertEqual(judge()[1].strip(), "recorded, not timed.")                    # nothing open: no minutes
         self.assertEqual(delegate() + delegate(), (0, 0, 0, 0))
-        open_starts([t0, t0 + 600])
+        t0 = fresh(); open_starts([t0, t0 + 600])
         rc, out, _ = judge("--newest")                                                   # the job that began last is judged first
         self.assertEqual((rc, out.strip(), self.outcomes()[-1]["minutes"]), (0, line(20, t0 + 600, 1), 20))
         self.assertEqual(self.state()["starts"]["sonnet"], [t0])
