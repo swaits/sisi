@@ -134,9 +134,10 @@ class ModelsResearch(unittest.TestCase):
         text = lambda s: " ".join(s.split())
         rulebook = text(models.store.read(os.path.join(models.store.ROOT, "canon", "core.md")))
         brief = text(self.in_process(models.research_brief)[0])
+        for want in ("cheapest among models within one point of the class's best score", "tie never goes to the dearer model"):
+            self.assertIn(want, brief)                      # the rulebook no longer repeats what the research brief says
         for where in (brief, rulebook):
-            for want in ("cheapest among models within one point of the class's best score", "tie never goes to the dearer model",
-                         "dearest tier is its own class, deep", "never banned and never a default for hard, ordinary or routine"):
+            for want in ("dearest tier is its own class, deep", "never banned and never a default for hard, ordinary or routine"):
                 self.assertIn(want, where)
         self.assertIn("never inherited as hard or deep", rulebook)
         self.assertIn("routine, ordinary, hard, deep", brief)
