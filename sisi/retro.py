@@ -1,7 +1,7 @@
 """The retro: what happened, set against the objective; the gap, its cause, and the instruction that would have
 prevented it. That instruction becomes a learned rule at once."""
 import hashlib, json, math, os, re, time
-from . import rules, store
+from . import models, rules, store
 
 DONE_USAGE = """usage: sisi done --goal "<the goal in their words, 5+ words>" --check "<a check that can fail, 4+ words>" [--check ...] \\
                   --next "<what they will need next and what you do about it: now, room, follow-up or drop; 4+ words>"
@@ -197,6 +197,7 @@ def record(s, cwd, opt, sid=None):
 def done(args, cwd=None):
     """`sisi done`: define done before the work (goal, checks, what comes next), then give every check a verdict."""
     sid, opt, verdict, i = store.current_session(cwd or os.getcwd()), {}, None, 0
+    if args and models.worker_session("done", cwd): return 1
     while i < len(args):
         if args[i] in ("--goal", "--next", "--check") and i + 1 < len(args):
             opt.setdefault(args[i][2:], []).append(clean(args[i + 1]))
@@ -258,6 +259,7 @@ def run(args, cwd=None):
     sid = store.current_session(cwd)
     if not args:
         return report(sid, cwd) or 0
+    if models.worker_session("retro", cwd): return 1
     opt = _options(args)
     scope, level, term, better, problem, how, by = [(opt or {}).pop(k, None) for k in ("scope", "level", "term", "better", "problem", "as", "by")]
     if level and scope and level != scope:
