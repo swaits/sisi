@@ -9,6 +9,13 @@ Every temp folder a test makes comes from scratch(): unittest runs no cleanup wh
 """
 import atexit, os, shutil, signal, tempfile
 
+# every process a test starts runs preload/sitecustomize.py (why: its docstring); a test with a sitecustomize.py of its
+# own puts PRELOAD at the top of it, since Python imports only the first one it finds
+_preload = os.path.join(os.path.dirname(os.path.abspath(__file__)), "preload")
+os.environ["PYTHONPATH"] = os.pathsep.join(dict.fromkeys([_preload] + os.environ.get("PYTHONPATH", "").split(os.pathsep))).rstrip(os.pathsep)
+with open(os.path.join(_preload, "sitecustomize.py"), encoding="utf-8") as _f:
+    PRELOAD = _f.read()
+
 _scratch, _owner = set(), os.getpid()
 
 

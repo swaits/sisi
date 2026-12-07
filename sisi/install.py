@@ -279,7 +279,7 @@ def release():
         print("sisi release: run it from the source checkout.")
         return 1
     head = _head(store.ROOT)  # before the test run: it leaves __pycache__ behind, which is not a change to the product
-    if subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-q"], cwd=store.ROOT).returncode:
+    if subprocess.run([sys.executable, os.path.join("tests", "run.py")], cwd=store.ROOT).returncode:
         print("sisi release: the tests fail. Nothing was released.")
         return 1
     name = time.strftime("%Y%m%dT%H%M%S", time.gmtime()) + "%03dZ" % (time.time() % 1 * 1000)  # two in one second differ

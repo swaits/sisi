@@ -86,7 +86,7 @@ class Core(unittest.TestCase):
         self.data = os.path.join(self.tmp, "data")
         py = os.path.join(self.tmp, "py")
         os.mkdir(py)
-        self.write(os.path.join(py, "sitecustomize.py"),
+        self.write(os.path.join(py, "sitecustomize.py"), support.PRELOAD +
                    "import os\n_v = os.environ.get('SISI_TEST_STATVFS', '1000000000000:500000000000')\n"
                    "def _sv(p):\n"
                    "    if _v == 'err': raise OSError('statvfs failed')\n"
@@ -918,7 +918,8 @@ class Core(unittest.TestCase):
         text = "\n".join(rows) + "\n"
         payload = self.write(os.path.join(self.tmp, "tick.json"), json.dumps({"session_id": "race"}))
         for n in (8, 16):
-            for rep in range(40):
+            # 10 rounds each: with the move's lock taken out, 18 of 20 rounds caught it, so 40 added nothing but time
+            for rep in range(10):
                 p = self.project("race-%d-%d" % (n, rep))
                 old = self.legacy(p, text)
                 learned = "Learned rule during concurrent migration %d %d" % (n, rep)
@@ -1244,7 +1245,8 @@ class Core(unittest.TestCase):
         pa, pb, pc = self.proj, self.project("beta"), self.project("gamma")
         self.sisi("learn", "--project", "Warm up store and alpha", cwd=pa)
         self.sisi("retro", *GAP, "--improve", "Warm up beta retro rule", cwd=pb)
-        for rnd in range(30):
+        # 10 rounds: with the store commit's lock taken out, 10 of 10 rounds caught it
+        for rnd in range(10):
             old_c = self.legacy(pc, "- Legacy rule round %d [owner 2026-11-20]\n" % rnd)
             ans = self.write(os.path.join(self.tmp, "org-%d.md" % rnd),
                              "## user\n- Organized user rule %d [retro 2026-11-24]\n## project\n- Organized beta rule %d [retro 2026-11-24]\n" % (rnd, rnd))
@@ -2768,6 +2770,7 @@ cli.main(["tick"])
             for name in ("sisi", "bin", "canon"):
                 shutil.copytree(os.path.join(REPO, name), os.path.join(src, name), ignore=shutil.ignore_patterns("__pycache__"))
             os.makedirs(os.path.join(src, "tests"))
+            shutil.copy(os.path.join(REPO, "tests", "run.py"), os.path.join(src, "tests"))  # what `sisi release` runs
             self.write(os.path.join(src, "tests", "test_ok.py"), "import unittest\nclass T(unittest.TestCase):\n    def test(self): pass\n")
             subprocess.run(["git", "init", "-q"], cwd=src, check=True)
         self.write(os.path.join(src, "VERSION"), version + "\n")

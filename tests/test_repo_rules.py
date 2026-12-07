@@ -111,7 +111,7 @@ class RepoRules(unittest.TestCase):
         runs = []
         for path in workflows:
             for step in re.split(r"(?m)^      - ", read(path))[1:]:  # one step per list item of the job
-                if re.search(r"(?m)^\s*run:.*unittest", step):
+                if re.search(r"(?m)^\s*run:.*(unittest|tests/run\.py)", step):
                     runs.append((path, step))
         self.assertTrue(runs, "a workflow step runs the test suite")
         for path, step in runs:

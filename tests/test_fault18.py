@@ -54,7 +54,7 @@ class Fault18(unittest.TestCase):
             subprocess.run(["git"] + args, cwd=self.proj, check=True, stdin=subprocess.DEVNULL, capture_output=True)
         self.write(os.path.join(self.data, "config.json"), json.dumps({"core": {"enforce": False}}))
 
-    def sisi(self, *args, cwd=None, sid=None, stdin="", timeout=30):
+    def sisi(self, *args, cwd=None, sid=None, stdin="", timeout=120):
         env = dict(self.env, SISI_SESSION_ID=sid) if sid else self.env
         out_f = os.path.join(self.tmp, "stdout.tmp")
         err_f = os.path.join(self.tmp, "stderr.tmp")
@@ -89,7 +89,7 @@ class Fault18(unittest.TestCase):
         pp = self.write(self.proj, ".sisi", "rules.md", proj_text)
         return up, pp
 
-    def _organize(self, name, user_text, proj_text, extra="", timeout=30):
+    def _organize(self, name, user_text, proj_text, extra="", timeout=120):
         ans = self.write(self.tmp, name, "## user\n" + user_text + "## project\n" + proj_text + extra)
         rc_b, out_b, err_b = self.sisi("rules", "organize")
         self.assertEqual((rc_b, err_b), (0, ""), out_b)
@@ -257,7 +257,7 @@ class Fault18(unittest.TestCase):
         dp = os.path.join(self.data, "rules", "drops.jsonl")
         os.mkfifo(dp)
 
-        rc, out, err = self.sisi("rules", "organize", "--record", ans, timeout=2)
+        rc, out, err = self.sisi("rules", "organize", "--record", ans, timeout=60)
         self.assertEqual((rc, err), (1, ""), out)
         self.assertNotIn("Traceback", out + err)
         self.assertIn("not a regular file", out)

@@ -101,6 +101,7 @@ class AutoUpdate(unittest.TestCase):
                 shutil.copytree(os.path.join(REPO, name), os.path.join(src, name),
                                 ignore=shutil.ignore_patterns("__pycache__"))
             os.makedirs(os.path.join(src, "tests"))
+            shutil.copy(os.path.join(REPO, "tests", "run.py"), os.path.join(src, "tests"))  # what `sisi release` runs
             subprocess.run(["git", "init", "-q", "-b", "main"], cwd=src, check=True)
             for args in (["config", "gc.auto", "0"], ["config", "maintenance.auto", "false"]):
                 subprocess.run(["git"] + args, cwd=src, check=True)

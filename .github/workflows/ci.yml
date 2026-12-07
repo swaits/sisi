@@ -6,6 +6,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # As the release runs it: sisi off PATH. Ubuntu runners ship python3 (and git) in /usr/bin.
-      - run: python3 -m unittest discover -s tests
+      - run: python3 tests/run.py
         env:
           PATH: /usr/bin:/bin

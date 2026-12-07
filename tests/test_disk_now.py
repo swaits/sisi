@@ -48,7 +48,7 @@ class DiskNow(unittest.TestCase):
         self.data = os.path.join(self.tmp, "data")
         py = os.path.join(self.tmp, "py")
         os.mkdir(py)
-        self.write(os.path.join(py, "sitecustomize.py"),
+        self.write(os.path.join(py, "sitecustomize.py"), support.PRELOAD +
                    "import os\n_v = os.environ.get('SISI_TEST_STATVFS', '400000000:200000000')\n"
                    "def _sv(p):\n"
                    "    t, f = map(int, _v.split(':'))\n"
