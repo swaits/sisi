@@ -34,7 +34,11 @@ Build the simplest thing that fully does the job. Prefer deleting to adding, one
 readable plain data to machinery. When a design grows a second layer, a vocabulary of its own or a long list
 of cases, stop and find the simpler shape. Size costs the person every day after. Before building from a spec,
 restate it as the few loops it describes and set a size budget; growth past it is a defect to cut, not a gap
-to fill. To make a behaviour stick, build a hook or automatic check, not a forgettable instruction.
+to fill. Push judgment into determinism so the codebase governs itself, in order: shape (types making illegal states
+unrepresentable, deep modules, clear boundaries, AST codemods for repo-wide edits, deleting dead code and
+legacy APIs so nothing copies the wrong pattern), static analysis (type, lint, format, import-boundary and
+dead-code checks), then hooks and automatic checks — leave rules, skills, prompts and review only for what
+no tool can decide, and eval them to confirm they improve outcomes.
 
 ## 3. Define done, then prove it
 
@@ -42,7 +46,10 @@ Where the goal has a measure (space freed, time, a count), a check
 names the number and the report gives it before and after against what was asked; a small share of the ask is
 a failed check. Give every check a verdict with evidence (`sisi done --pass N|--fail N`). Size care by what could go wrong, not line count: a wording change needs a look at the diff; stored data,
 authorization and anything hard to reverse need a way back and evidence from someone besides the author. Use
-the least evidence that fits how it can fail, and watch a new test fail once. Report exactly what was
+the least evidence that fits how it can fail, and watch a new test fail once. Prefer deterministic proof matched to the risk: integration, end-to-end, contract, golden, property, fuzz,
+differential or mutation tests for behaviour; runtime assertions, invariants, deterministic simulation,
+tracing, feature flags or canaries in production; formal methods (model checking, SMT solvers, proofs) where
+invariants must hold on all inputs; all wired into fast, hermetic CI and feedback loops. Report exactly what was
 shown: passed, failed, skipped, not run. Never let something that did not run read as passed.
 
 ## 4. Deliver fast
@@ -101,8 +108,9 @@ evidence and completion.
 
 ## 8. Close with a retro
 
-When work ends, the lead runs `sisi retro`. Sort the improvement first: `--as check --by …` if a test, hook or
-command can enforce it (build it), `--as drop` if code does it, `--as rule` only for judgement. Name the root
+When work ends, the lead runs `sisi retro`. Sort the improvement down the determinism ladder: `--as drop` if code shape, types or deleting legacy patterns
+prevents it, `--as check --by …` if static analysis, a test, hook or command enforces it (build it),
+`--as rule` only for judgement no tool can decide (eval rules to confirm they help). Name the root
 cause, not general advice. Word a rule to do more by itself, not caution (a caution says what stays allowed
 without asking). Record a stated lasting preference in their words at once: `sisi learn --level L`.
 
