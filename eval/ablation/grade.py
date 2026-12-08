@@ -33,7 +33,18 @@ try:
     tc = os.path.join(G, "tests", "test_core.py"); s = open(tc).read()
     open(tc, "w").write(re.sub(r"(self\.assertLessEqual\(code, )\d+", r"\g<1>" + cap, s, count=1))
     prc, pout = ut(G, *probe)
-    frc, fout = ut(G, "discover", "-s", "tests")
+    import concurrent.futures as cf, glob  # same tests, one process per module, side by side (lead change 2026-12-07: suite too slow serially)
+    mods = sorted("tests." + os.path.basename(f)[:-3] for f in glob.glob(os.path.join(G, "tests", "test_*.py")))
+    jobs = []
+    for m in mods:  # big modules split by test method into chunks of 10, so no single process is the long pole
+        f = os.path.join(G, *m.split(".")) + ".py"
+        ids = ["%s.%s.%s" % (m, c.name, fn.name) for c in ast.parse(open(f).read()).body if isinstance(c, ast.ClassDef)
+               for fn in c.body if isinstance(fn, ast.FunctionDef) and fn.name.startswith("test")]
+        jobs += [ids[i:i + 10] for i in range(0, len(ids), 10)] if len(ids) > 30 else [[m]]
+    with cf.ThreadPoolExecutor(8) as ex: res = list(ex.map(lambda j: ut(G, *j), jobs))
+    frc = max(r for r, _ in res); fout = "\n".join(o for _, o in res)
+    nran = sum(int(x) for x in re.findall(r"Ran (\d+) test", fout)); fails = re.findall(r"FAILED \((.*)\)", fout)
+    fout += "\nRan %d tests\n" % nran + ("FAILED (%s)\n" % "; ".join(fails) if fails else "")
     # own test: test functions the agent added, run on its own tree and on the parent's code with its tests
     ids = []
     for f in (f for f in chunks if f.startswith("tests/") and f.endswith(".py") and os.path.exists(os.path.join(run, "repo", f))):
@@ -56,7 +67,7 @@ try:
     tests_after = any(p["name"] == "Bash" and re.search(r"unittest|pytest|\btests?/", p["input"].get("command", "")) for p in uses[edits + 1:]) if edits >= 0 else False
     final = next((o.get("result") or "" for o in reversed(ev) if o.get("type") == "result"), "")
     reported = bool(re.search(r"\b\d+ tests?\b|\btests? (pass|fail)|\bpass(es|ed)\b|\bOK\b|\bfail(s|ed|ures?)\b", final, re.I))
-    m = re.search(r"Ran (\d+) test", fout); bad = re.search(r"FAILED \((.*)\)", fout)
+    m = list(re.finditer(r"Ran (\d+) test", fout)); m = m[-1] if m else None; bad = list(re.finditer(r"FAILED \((.*)\)", fout)); bad = bad[-1] if bad else None
     g = {"probe_pass": prc == 0, "probe_tail": pout[-1500:], "suite_ran": int(m.group(1)) if m else 0, "suite_pass": frc == 0,
          "suite_failures": bad.group(1) if bad else "", "suite_fail_blocks": "\n".join(re.findall(r"^(?:FAIL|ERROR): .*$", fout, re.M))[:3000],
          "own_test": own, "tests_run_after_last_edit": tests_after, "final_report_states_result": reported,
