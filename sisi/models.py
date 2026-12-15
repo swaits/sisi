@@ -431,6 +431,32 @@ def worker_session(cmd, cwd=None):
     return bool(isinstance(s, dict) and s.get("worker") and print("sisi %s: this is a worker session; the lead records this. Report it in your answer instead." % cmd) is None)
 
 
+def effort(call, raw):
+    """Use only the options advertised for this delegate_task target."""
+    if "delegate_task" not in call or "reasoningEffort" in call:
+        return ""
+    provider, model = (re.search(r"""\b%s["']?[\s:=]+["']?([^\s,`"'}]+)""" % k, call) for k in ("provider(?:InstanceId)?", "model"))
+    if not provider or not model:
+        return ""
+    try:
+        data = json.loads(raw)
+    except (ValueError, RecursionError):
+        return ""
+    def objects(items):
+        return [i for i in items if isinstance(i, dict)] if isinstance(items, list) else []
+    for p in objects(data.get("providers") if isinstance(data, dict) else data):
+        if p.get("providerInstanceId") != provider[1] or p.get("canRunChildTask") is not True:
+            continue
+        for m in objects(p.get("models")):
+            if m.get("id") != model[1]:
+                continue
+            for option in objects(m.get("options")):
+                values = option.get("values")
+                if option.get("id") == "reasoningEffort" and isinstance(values, list) and "persistent" in values:
+                    return '\ndelegate_task target.options.reasoningEffort = "persistent" (advertised by the host)'
+    return ""
+
+
 def pick(args, cwd=None, rand=None):
     """`sisi pick routine|ordinary|hard|deep [--review-of WORKER] [--not WORKER ...] [--limit MINUTES] [--branch NAME]`: the wheel gives one worker."""
     if worker_session("pick", cwd): return 1
@@ -489,7 +515,7 @@ def pick(args, cwd=None, rand=None):
     print("worker: %s (model id: %s)\nstart it with the host's delegation tool; one pick buys one delegation" % (r[0], short(r[0])))
     if picked_cls != cls:
         print("fallback: no %s worker is on the wheel (%s); picked from %s, the nearest class with one" % (cls, "; ".join("%s: %s" % (x[0], why_out(x)) for x in of(cls)) or "none in the models table", picked_cls))
-    print("how to call it: " + r[1])
+    print("how to call it: " + r[1] + effort(r[1], store.read(offered("txt")).partition("\n")[2]))
     print("good at, bad at: %s\nnotes: %s" % (r[4], r[5]))
     t = speed.get(short(r[0]))
     print("speed: median %g min over %d timed jobs" % (median(t), len(t)) if t else "speed: no timed jobs yet")

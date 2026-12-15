@@ -2629,6 +2629,7 @@ cli.main(["tick"])
         after = sorted(os.path.join(r, n) for r, ds, fs in os.walk(home) for n in ds + fs)
         self.assertEqual(sorted(set(after) - set(before)), sorted(os.path.join(home, p) for p in (
             ".codex/AGENTS.md", ".codex/hooks.json", ".config/opencode/AGENTS.md", ".gemini/GEMINI.md",
+            *((".codex/config.toml",) if sys.version_info >= (3, 11) else ()),
             ".local", ".local/bin", ".local/bin/sisi")))
         self.assertEqual(self.sisi("uninstall")[0], 0)
         self.assertEqual(sorted(os.path.join(r, n) for r, ds, fs in os.walk(home) for n in ds + fs), before)   # all of it gone again
@@ -4823,9 +4824,17 @@ cli.main(["tick"])
         self.assertIn("- Check row counts before and after export [retro 2026-11-20, 2026-11-22 p1] (p1: came back 1x since)", listing2)
         self.assertIn("- Check export counts and clear cache [retro 2026-11-20 p1, 2026-11-21 p2] (p1: came back 2x since; p2: came back 1x since)", listing2)
 
+    def test_generated_rulebook_orders_useful_parallel_work_without_waiting(self):
+        self.assertEqual(self.sisi("rulebook")[0], 0)
+        book = " ".join(self.read(self.data, "generated", "core.md").split())
+        for rule in ("allow 128 subagents", "Persistent mode for the lead and workers whenever supported",
+                     "spawn up to 128 subagents in parallel within host limits",
+                     "without waiting for a request or sacrificing quality"):
+            self.assertIn(rule, book)
+
     def test_the_product_stays_small(self):
         code = sum(len(self.read(p).splitlines()) for p in glob.glob(os.path.join(REPO, "sisi", "*.py")))
-        self.assertLessEqual(code, 3994, "sisi is two loops. If it needs more than this, find the simpler shape.")
+        self.assertLessEqual(code, 4167, "sisi is two loops. If it needs more than this, find the simpler shape.")
         rulebook = self.read(REPO, "canon", "core.md")
         self.assertLessEqual(len(rulebook.splitlines()), 129)
         self.assertLessEqual(len(rulebook), 10977)

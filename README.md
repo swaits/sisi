@@ -25,6 +25,12 @@ A job already running that no delegation hook saw (a worker you sent a message) 
 shortly (Claude Code's `Agent` tool says `sonnet`) may give one whole segment of the picked model id, so name a worker
 by its full model id (`claude-sonnet-5-5`); anywhere else the name must match whole.
 
+**Parallel work in T3 Code.** The lead looks for ways to finish sooner without waiting for a request or
+lowering quality. `sisi plan` recommends ready work as slots open, up to 128 subagents at once within host
+limits. The lead starts them with `delegate_task`. When the provider and model advertise Persistent mode
+in the `orchestrator_capabilities` JSON passed to `sisi models offered`, `sisi pick` shows the launch option
+`target.options.reasoningEffort = "persistent"`. Explicit effort choices take precedence.
+
 **Done.** Nothing starts before `sisi done` has recorded the goal, the checks that decide success and what the
 person will need next: delegating or editing gets a note until then. Every check needs a verdict
 (`sisi done --pass N` or `--fail N`) before the turn ends; a turn that changed things, or failed a check,
@@ -57,6 +63,14 @@ what `install` put in. `sisi update` fetches the newest sisi from the repository
 (`sisi release` records that remote: `github`, else `origin`) and releases it, so a checkout is only needed once.
 `sisi release` run through the installed command never copies that release onto itself: it releases the checkout the
 release records it came from when that is a local checkout, and otherwise says to run it from a checkout.
+
+After upgrading, run `sisi install` to fill in missing provider settings for new sessions. On Python 3.11 or
+later, it sets Codex's `agents.max_concurrent_threads_per_session` to 128 and `model_reasoning_effort` to
+`"persistent"` when the local catalog lists support for the configured or default model. For Claude Code it
+sets `env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` to `"128"`. Existing choices, including Codex's `max_threads`
+alias, stay in place. T3 Code can override provider defaults with its own thread settings. To undo both
+changes, run `sisi uninstall` to remove unchanged defaults and hooks before `sisi rollback` restores the previous
+release, then run `sisi install` again.
 
 sisi keeps itself current: about once a day, at session start, it checks https://github.com/swaits/sisi in the background
 (no network in the hook itself); when main there is newer than the release in use and its tests pass, it releases it and

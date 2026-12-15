@@ -192,6 +192,36 @@ class Offered(unittest.TestCase):
         }), env=e)
         self.assertEqual(json.loads(out_w2)["hookSpecificOutput"]["permissionDecision"], "deny", out_w2)
 
+    def effort(self, raw, cell, expect):
+        """Pick the one worker `example` with this call cell against this raw list; the effort line shows only when `expect`."""
+        self.table(HEADER + "| example | %s | routine | free | quick | |\n" % cell)
+        self.offered_file(raw)
+        rc, out, _ = self.sisi("pick", "routine")
+        self.assertEqual(rc, 0, out)
+        want = 'delegate_task target.options.reasoningEffort = "persistent"'
+        self.assertEqual(want in out, expect, out)
+        if expect:
+            self.assertEqual(out.count("reasoningEffort"), 1, out)
+
+    def test_11_persistent_reasoning_effort_is_told_only_for_the_advertising_provider_and_model(self):
+        opt = [{"id": "reasoningEffort", "values": ["medium", "persistent"]}]
+        prov = lambda pid, mid, o=opt, run=True: {"providerInstanceId": pid, "canRunChildTask": run, "models": [{"id": mid, "options": o}]}
+        cell, cell2 = "`delegate_task provider codex, model example`", "`delegate_task providerInstanceId=codex model=example`"
+        for raw in (json.dumps({"providers": [prov("codex", "example")]}), json.dumps([prov("codex", "example")])):
+            self.effort(raw, cell, True)  # both shapes
+            self.effort(raw, cell2, True)
+            self.effort(raw, 'delegate_task {"target":{"providerInstanceId":"codex","model":"example"}}', True)
+            self.effort(raw, 'delegate_task provider "codex", model "example"', True)
+            self.effort(raw, cell2 + " target.options.reasoningEffort=low", False)
+        self.effort(json.dumps([prov("other", "example"), prov("codex", "example", [])]), cell, False)  # same id, wrong provider
+        self.effort(json.dumps([prov("codex", "example", [{"id": "reasoningEffort", "values": ["medium"]}])]), cell, False)
+        self.effort(json.dumps([prov("codex", "example", run=False)]), cell, False)  # cannot run a child
+        for raw in ("example\n", '{"providers": 3, "m": "example"}', '[null, 5, {"models": "x"}, {"providerInstanceId": "codex", "canRunChildTask": true, "models": [7, {"id": "example", "options": 4}]}]'):
+            self.effort(raw, cell, False)  # malformed: no crash, no line
+        self.effort(json.dumps([prov("codex", "example")]), "`alpha run \"<brief>\"`", False)  # a cell naming no provider or model
+        self.effort(json.dumps([prov("codex", "example")]), "other provider codex model example", False)
+        self.effort("[" * 3000 + '"example"' + "]" * 3000, cell, False)
+
 
 if __name__ == "__main__":
     unittest.main()

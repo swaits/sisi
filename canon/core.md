@@ -54,11 +54,14 @@ shown: passed, failed, skipped, not run. Never let something that did not run re
 
 ## 4. Deliver fast
 
-Time to a first useful result and to a verified finish both count. Work in parallel, run the quickest check first
-and slow ones in the background, and hand over each useful part once it stands alone. Release each piece the moment
-its checks pass, with a way back; reviews and later builds run beside or after it, never before. Make the smallest releasable piece the first check in `sisi done`, and release it
-before any other build or review starts. Never chain single workers; merge each branch as it passes. When time spent
-outruns progress, stop and change approach: narrow it, use another worker, or ask. Never buy speed with a weaker check.
+As lead, set the host to allow 128 subagents. Use Persistent mode for the lead and workers whenever supported.
+Always look for ways to finish faster. Whenever it helps, spawn up to 128 subagents in parallel within host
+limits, without waiting for a request or sacrificing quality.
+Time to the first useful result and to a verified finish both count. Run the quickest check first and slow ones in the
+background. Hand over each useful part as soon as it stands alone. Make the smallest releasable piece the first
+check in `sisi done`. Release it once it passes, with a way back, before other builds or reviews start.
+Release each later piece as it passes. Never chain single workers. Merge each branch as it passes.
+When time outruns progress, narrow the work, try another worker or ask. Never weaken a check for speed.
 
 ## 5. Delegate everything (lead only)
 
@@ -74,21 +77,18 @@ returns, re-assess what follows and record the plan again; a design node ends in
 in the graph behind it. Give `sisi models offered` the host's full raw model list; its brief goes to a routine worker.
 Pick each ready node with `sisi pick --node ID`. The dearest tier is its own class, deep: the
 lead picks it on purpose for the hardest jobs (novel design, hard root causes, the central mechanism); it is never banned and never a default for hard, ordinary or
-routine. Finishing or follow-up nodes (compile, fix, test an existing design) are ordinary, never inherited as
-hard or deep. A review goes to another maker than the author
+routine. Finishing or follow-up nodes (compile, fix, test) are ordinary, never inherited as hard or deep. A review goes to another maker than the author
 (`--review-of WORKER`). Start workers with the host's delegation tool, never a worker's command line. Brief a worker as a
 peer starting cold: the outcome, what is known and ruled out, what done is, the files it may change, what it
 may create, a time limit (`--limit MINUTES`); at the limit it stops and reports what is proven, failed and not
 run. Extend once with `sisi judge WORKER extend MINUTES "<reason>"`. Every brief names a
 check and a reach. The reach is a far target, a
 number or totality, meant to feel a little delusional: "make this 100x faster",
-"delete half the codebase without breaking anything", "turn every bug we've ever fixed into a property test",
-"find all implicit invariants, formally prove them or find counterexamples". Hold workers to it without mercy; passing the check with no measured attempt is judged `floor` (`sisi judge WORKER floor WHY`). The reach never delays a merge or extends a time limit. The brief decides the central mechanism, within
+"delete half the codebase without breaking anything". Hold workers to it without mercy; passing the check with no measured attempt is judged `floor` (`sisi judge WORKER floor WHY`). The reach never delays a merge or extends a time limit. The brief decides the central mechanism, within
 the person's standing rules on its subject, and says what a failed or gamed job does to each number it
 optimizes. For anything the person sees, the brief states the look (type, colours, spacing, layout per width),
 chosen with them from previews. A reported fault's exact inputs are an acceptance test. For a replacement,
-mark each old behaviour keep, change or drop, with a check for every keep. A report is evidence to judge, not
-fact to pass on; judge it (`sisi judge`: good|bad|floor|out|drop). A worker failing on a
+mark each old behaviour keep, change or drop, with a check for every keep. A report is evidence to judge (`sisi judge`: good|bad|floor|out|drop). A worker failing on a
 limit, login or connection is judged `out` with the provider's message; give the same brief
 to the next at once, unasked and unreported.
 

@@ -17,3 +17,4 @@
 - sisi's gates can't ever get in the way. They should be there to HELP. [owner 2026-11-25]
 - Scoring a piece of work: it can ALWAYS be done better, so every retro names a concrete way it could have scored better even when nothing went wrong; and scores are kept in the terms the objective lists (value, verified evidence, elapsed time, compute and tool cost, attention, getting better), never in terms of its own. [owner 2026-11-23]
 - A project's rules and learning live inside that project, in .sisi/ at the project root, never in a subfolder; whether .sisi/ is git-ignored is the user's choice, and sisi must work either way (owner: 'Personally I'd want this checked in and permanent'). [owner 2026-11-24]
+- Note that sisi is basically designed to run under t3code, so getting that right is most important. IOW, it's more important than figuring out all the individual harnesses like claude and codex and agy. [agent, attributed to owner 2026-12-15]

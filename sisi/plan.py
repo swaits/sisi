@@ -35,7 +35,8 @@ Answer with exactly one markdown table and nothing else:
 - check: how its result is proven, a check that can fail.
 - reach: a target far past the check, a number or a totality, that should feel a little delusional, e.g. "make this 100x faster", "delete half the codebase without breaking anything", "turn every bug we've ever fixed into a property test", "find all implicit invariants, formally prove them or find counterexamples"; the check alone decides done. - when there is no far target.
 - why: a few words on the class choice, e.g. "exact spec, test decides" or "design judgement, redo costly".
-Shape: maximize parallelism: prefer many small nodes, each specified so exactly that a near-free model does it well
+Plan for up to 128 workers at once when that shortens the job without sacrificing quality. Within host limits,
+prefer many small nodes, each specified so exactly that a near-free model does it well
 and fast, to a few complex ones. A small node's check is the quick test of its own change; slow checks (the full
 suite) wait for a join node downstream that merges its needs, runs them once and fixes what broke. The smallest
 releasable piece comes first; a review is a node that needs the node it reviews; one final join needs everything.
@@ -184,6 +185,21 @@ def ready(p):
     return [n["id"] for n in p["nodes"] if st(p, n["id"]) not in ("running", "done") and all(st(p, x) == "done" for x in n["needs"])]
 
 
+SLOTS = 128  # workers running at once, at most; ready nodes beyond it queue until a slot frees
+
+
+def dispatch(p):
+    """Ready workers to start now and those to start as slots free up, both in plan order."""
+    available = set(ready(p))
+    workers = [n["id"] for n in p["nodes"] if n["cls"] != "lead" and n["id"] in available]
+    free = max(0, SLOTS - sum(v.get("st") == "running" for v in p["state"].values()))
+    return workers[:free], workers[free:]
+
+
+def queued(q):
+    return "%d queued. Start %s when a slot opens." % (len(q), q[0])
+
+
 def node(p, i): return next((n for n in p["nodes"] if n["id"] == i), None)
 
 
@@ -291,8 +307,10 @@ def run(args, cwd=None):
         for k in range(1, max(w.values()) + 1):
             print("  wave %d: %s" % (k, ", ".join("%s (%s%s)" % (n["id"], n["cls"], ": " + n["why"] if n["why"] else "") for n in nodes if w[n["id"]] == k)))
         rd = ready(p)
-        go, mine = [i for i in rd if node(p, i)["cls"] != "lead"], [i for i in rd if node(p, i)["cls"] == "lead"]
-        go and print("dispatch wave 1 now, all in one message: %s  (`sisi pick --node ID` for each)" % ", ".join(go))
+        go, q = dispatch(p)
+        mine = [i for i in rd if node(p, i)["cls"] == "lead"]
+        go and print("dispatch wave 1 now, all in one message: %s  (`sisi pick --node ID` for each, up to %d run at once within host limits)" % (", ".join(go), SLOTS))
+        q and print(queued(q))
         mine and print("yours to do now: %s" % ", ".join(mine))
         print("\n".join(x for x in (*width(p), record_line()) if x))
         return 0
@@ -438,11 +456,10 @@ def concurrent(s, i):
 def gate(s):
     """End of turn: the ready worker nodes not started, as a message, or ""."""
     p = get(s)
-    rd = ready(p) if p else []
-    go = [i for i in rd if node(p, i)["cls"] != "lead"]
+    go, q = dispatch(p) if p else ([], [])
     if go:
-        return "sisi: nodes %s are ready and not started: pick and dispatch them all now in one message (%s)." % (
-            ", ".join(go), " ".join("`sisi pick --node %s`" % i for i in go))
+        return "sisi: nodes %s are ready and not started: pick and dispatch them now in one message, up to the host's cap (%s).%s" % (
+            ", ".join(go), " ".join("`sisi pick --node %s`" % i for i in go), " " + queued(q) if q else "")
     if p and not p.get("told") and width(p)[2]:  # once per recorded plan: the gate helps, it does not nag
         p["told"] = 1
         return width(p)[2]

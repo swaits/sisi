@@ -64,9 +64,48 @@ def _entries(h):
         {"type": "command", "command": "test -x %s || exit 0 ; %s %s" % (exe, exe, sub)}])) for sub in SUBS]
 
 
-def _sync(path, wanted):
-    """Take every sisi entry out of a hooks file (under any event), then add `wanted`. Everything else stays."""
-    raw, doc, hooks = _load(path)
+def _env(out, defaults, previous, adding):
+    """Update only missing defaults or values still owned by sisi. Keep a pre-existing empty env."""
+    current = out.get("env", {})
+    if not isinstance(current, dict):
+        return {}
+    ours = {k: v for k, v in defaults.items() if current.get(k) == v and previous.get("set", {}).get(k) == v}
+    if adding:
+        ours.update({k: v for k, v in defaults.items() if k not in current})
+        if ours:
+            made = "env" not in out or previous.get("made", False)
+            out["env"] = {**current, **ours}
+            return {"set": ours, "made": made}
+    elif ours:
+        out["env"] = {k: v for k, v in current.items() if k not in ours}
+        if not out["env"] and previous.get("made"):
+            del out["env"]
+    return {}
+
+
+def _sync(path, wanted, env=None):
+    """Commit ownership only after the settings write succeeds, so a failed uninstall can be retried."""
+    with store.lock("settings"):
+        raw, doc, hooks = _load(path)
+        out = dict(doc)
+        if env:
+            from . import agent_settings
+            real, own = os.path.realpath(path), os.path.join(store.STATE, "agent-env.json")
+            owned = json.loads(agent_settings.read_bytes(own) or "{}")
+            if not isinstance(owned, dict) or not isinstance(prev := owned.get(real, {}), dict) or not isinstance(prev.get("set", {}), dict):
+                raise ValueError("invalid agent settings record")
+            rec = _env(out, env, prev, bool(wanted))
+        result = _edit(path, wanted, raw, doc, hooks, out)
+        if env and rec != prev:
+            if rec:
+                owned[real] = rec
+            else:
+                owned.pop(real, None)
+            store.write(own, json.dumps(owned))
+        return result
+
+
+def _edit(path, wanted, raw, doc, hooks, out):
     new = {}
     for event, groups in hooks.items():
         kept = []
@@ -81,7 +120,8 @@ def _sync(path, wanted):
             new[event] = kept
     for event, entry in wanted:
         new.setdefault(event, []).append(entry)
-    out = dict(doc, hooks=new) if new or "hooks" in doc else doc
+    if new or "hooks" in doc:
+        out["hooks"] = new
     if out == doc:
         return "unchanged"
     if raw and wanted and not os.path.exists(os.path.realpath(path) + ".before-sisi"):
@@ -154,8 +194,11 @@ def _apply(mode):
     book, bad = rules.build_rulebook() if mode == "add" else _book(), 0
     for h in _table():
         d = _dir(h)
-        wire = lambda: _sync(os.path.join(d, h["hooks"]["file"]), _entries(h) if mode == "add" else []) if h.get("hooks") else ""
+        wire = lambda: _sync(os.path.join(d, h["hooks"]["file"]), _entries(h) if mode == "add" else [], h.get("set_env")) if h.get("hooks") else ""
         steps = [("hooks", wire), ("old files", lambda: _clean(h, d))]
+        if h.get("agent_settings"):
+            from . import agent_settings
+            steps.append(("agent settings", lambda: agent_settings.sync(d, h["agent_settings"], mode)))
         if h.get("rules"):
             steps.insert(0, ("rulebook", lambda: _rulebook(h, d, book, mode)))
         for label, step in steps if d else ():
