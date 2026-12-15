@@ -399,7 +399,73 @@ def plan_use(text, cwd=None, now=None):
 def shares(use): return {p: max(FLOOR, min(1 - x for x in u.values())) for p, u in use.items()}
 
 
-def choose(text, cls, skip=(), review=None, rand=None, speed=None, gone=None, now=None, quality=None, share=None, tried=None):
+def weekly(now):
+    """Recent native weekly observations by provider, (percent spent, fraction of week elapsed)."""
+    from datetime import datetime
+    from . import install
+    result = {}
+    for h in install._table():
+        if not (spec := h.get("weekly")) or not (root := install._dir(h)):
+            continue
+        # A resumed UUIDv7 thread can still be writing its original day's rollout.
+        days = [now, now - 86400]
+        tid = os.environ.get(spec["thread"], "")
+        if re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}", tid):
+            days.append(int(tid[:13].replace("-", ""), 16) / 1000)
+        paths = []
+        for day in set(time.strftime(spec["logs"], time.localtime(t)) for t in days):
+            folder = os.path.join(root, day)
+            if os.path.realpath(folder) != os.path.abspath(folder):
+                continue
+            try:
+                with os.scandir(folder) as entries:
+                    for e in entries:
+                        if e.name.startswith("rollout-") and e.name.endswith(".jsonl") and e.is_file(follow_symlinks=False):
+                            paths.append((e.stat(follow_symlinks=False).st_mtime, e.path))
+            except OSError:
+                continue
+        latest = now - 3600
+        for changed, path in sorted(paths, reverse=True)[:4]:
+            if changed < latest:
+                break
+            for event in reversed(store.records(path, 262144)):
+                try:
+                    p = event["payload"]
+                    if event["type"] != "event_msg" or p["type"] != "token_count":
+                        continue
+                    rates = p["rate_limits"]
+                    stamp = datetime.fromisoformat(event["timestamp"].replace("Z", "+00:00")).timestamp()
+                    if rates["limit_id"] != h["name"] or not latest < stamp <= now:
+                        continue
+                    for window in (rates.get("primary"), rates.get("secondary")):
+                        if not isinstance(window, dict) or window.get("window_minutes") != 10080:
+                            continue
+                        used, reset = window.get("used_percent"), window.get("resets_at")
+                        if type(used) in (int, float) and 0 <= used <= 100 and type(reset) is int and now < reset <= now + WINDOWS["week"]:
+                            result[h["name"]] = used, 1 - (reset - now) / WINDOWS["week"]
+                            latest = stamp
+                except (AttributeError, KeyError, TypeError, ValueError, OverflowError, OSError):
+                    continue
+    return result
+
+
+def reserve_weekly(now):
+    """Allow a five-point burst above even spending. Protect an exhausted plan right up to reset."""
+    reserve, notes = set(), []
+    for provider, (used, elapsed) in weekly(now).items():
+        if used > 100 * elapsed + 5 or used == 100:
+            reserve.add(provider)
+        notes.append("%s weekly quota %.0f%% used with %.0f%% of the week elapsed%s" % (
+            provider, used, elapsed * 100, ". Reserved when another provider can do the work." if provider in reserve else "."))
+    return reserve, "\n".join(notes)
+
+
+def provider_id(r):
+    match = re.search(r"""\bprovider(?:InstanceId)?["']?[\s:=]+["']?([^\s,`"'}]+)""", r[1]) if "delegate_task" in r[1] else None
+    return match[1] if match else pkey(r[7])
+
+
+def choose(text, cls, skip=(), review=None, rand=None, speed=None, gone=None, now=None, quality=None, share=None, tried=None, reserve=()):
     """One worker of this class, by a wheel weighted by table order (the first of n has weight n, the last 1; a worker with
     fewer than 3 judged good/bad outcomes (`tried`, from `track`) has the first's weight, so a new model is tried)
     times its speed: the fastest candidate's median minutes over its own, cubed, at least 0.02 (1 with no timed jobs),
@@ -409,6 +475,9 @@ def choose(text, cls, skip=(), review=None, rand=None, speed=None, gone=None, no
     bad = next((maker(r) for r in table_rows if short(r[0]) == short(review)), None) if review else None
     left = [r for r in table_rows if r[2].strip().lower() == cls and not out(r, skip, bad, gone, now)]
     if not left: return None
+    # Preserve the class, review independence and availability before considering quota or speed.
+    left = [r for r in left if provider_id(r) not in reserve] or left
+    left = [r for r in left if not re.match(r"(?i)^(?:$|[-?]|unknown\b|unpriced\b)", r[3])] or left
     if rand is None:
         import random
         rand = random.random
@@ -488,8 +557,9 @@ def pick(args, cwd=None, rand=None):
     why_out, at, share = lambda x: out(x, skip, bad, gone, now), CLASSES.index(cls), shares(plan_use(text, cwd, now))
     fall = review is not None or (cls == "deep" and not of(cls))  # a review with no other maker in its class: the nearest other class (down first, then up; never into deep)
     order = [cls] + sorted((c for c in CLASSES[:3] if c != cls), key=lambda c: (abs(CLASSES.index(c) - at), CLASSES.index(c) > at)) * fall
+    reserve, note = reserve_weekly(now)
     for picked_cls in order:
-        if r := choose(text, picked_cls, skip, review, rand, speed=speed, gone=gone, now=now, quality=qual, share=share, tried=tried): break
+        if r := choose(text, picked_cls, skip, review, rand, speed=speed, gone=gone, now=now, quality=qual, share=share, tried=tried, reserve=reserve): break
     else:
         seen = [x for c in order for x in of(c)]
         again = "" if fall else {"routine": " Choose again from ordinary.", "ordinary": " Choose again from hard.", "deep": " Choose again from hard."}.get(cls, "")
@@ -513,6 +583,9 @@ def pick(args, cwd=None, rand=None):
             q = s["pending"] if isinstance(s.get("pending"), dict) else {}
             s["pending"] = {**q, w: (q[w] if isinstance(q.get(w), list) else []) + [{"limit": limit, "branch": branch, "node": node}]}  # one entry per pick, claimed in order
     print("worker: %s (model id: %s)\nstart it with the host's delegation tool; one pick buys one delegation" % (r[0], short(r[0])))
+    if note: print(note)
+    if provider_id(r) in reserve:
+        print("No other eligible provider in this class. Keep this job small and reuse existing results.")
     if picked_cls != cls:
         print("fallback: no %s worker is on the wheel (%s); picked from %s, the nearest class with one" % (cls, "; ".join("%s: %s" % (x[0], why_out(x)) for x in of(cls)) or "none in the models table", picked_cls))
     print("how to call it: " + r[1] + effort(r[1], store.read(offered("txt")).partition("\n")[2]))
@@ -752,6 +825,7 @@ def run(args, cwd=None):
             gone, now, listed = away(), time.time(), {short(r[0]) for r in rows(text)}
             if sitting := sorted((t, w, u) for w, (t, _, u) in gone.items() if w in listed and now < u):
                 print("\nOff the wheel now:\n" + "\n".join("%s: %s" % (w, SINCE % (clock(t), clock(u))) for t, w, u in sitting))
+            if note := reserve_weekly(now)[1]: print(note)
             if use := plan_use(text, cwd, now):
                 print("\nPlan use by sisi's own delegations (an estimate; the plan's own usage page is exact):\n" + "\n".join(
                     "%s: %s" % (p, ", ".join("%s %d%%" % (w, round(100 * x)) for w, x in u.items())) for p, u in sorted(use.items())))

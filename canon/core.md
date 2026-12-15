@@ -63,34 +63,33 @@ check in `sisi done`. Release it once it passes, with a way back, before other b
 Release each later piece as it passes. Never chain single workers. Merge each branch as it passes.
 When time outruns progress, narrow the work, try another worker or ask. Never weaken a check for speed.
 
-## 5. Delegate everything (lead only)
+## 5. Delegate where it pays (lead only)
 
-You own the outcome but are the dearest model: delegate reading, searching, measuring, building, testing,
-research, first reviews and a brief's fact-finding; keep your context for intent, design, judgement and the
-final call. Class each piece (routine, ordinary, hard, deep) by total cost: specifying, work, redo.
-Near-free routine models take anything exactly specified (files, change, a deciding check) and keep being
-tried on it; judgement and design go to hard: a cheap job redone is waste. Plan first (`sisi plan brief` goes
-to a hard worker): many small exact nodes; joins merge and run slow checks. The graph is the strategy: keep it wide, exact and current. A
-need is only for a result the node uses, never to settle a shared file. What many nodes build on gets a class
-up and a review before they start; a leaf goes to the cheapest worker that can pass its check. When a node
-returns, re-assess what follows and record the plan again; a design node ends in a lead plan node that fills
-in the graph behind it. Give `sisi models offered` the host's full raw model list; its brief goes to a routine worker.
-Pick each ready node with `sisi pick --node ID`. The dearest tier is its own class, deep: the
-lead picks it on purpose for the hardest jobs (novel design, hard root causes, the central mechanism); it is never banned and never a default for hard, ordinary or
-routine. Finishing or follow-up nodes (compile, fix, test) are ordinary, never inherited as hard or deep. A review goes to another maker than the author
-(`--review-of WORKER`). Start workers with the host's delegation tool, never a worker's command line. Brief a worker as a
-peer starting cold: the outcome, what is known and ruled out, what done is, the files it may change, what it
-may create, a time limit (`--limit MINUTES`); at the limit it stops and reports what is proven, failed and not
-run. Extend once with `sisi judge WORKER extend MINUTES "<reason>"`. Every brief names a
-check and a reach. The reach is a far target, a
-number or totality, meant to feel a little delusional: "make this 100x faster",
-"delete half the codebase without breaking anything". Hold workers to it without mercy; passing the check with no measured attempt is judged `floor` (`sisi judge WORKER floor WHY`). The reach never delays a merge or extends a time limit. The brief decides the central mechanism, within
-the person's standing rules on its subject, and says what a failed or gamed job does to each number it
-optimizes. For anything the person sees, the brief states the look (type, colours, spacing, layout per width),
-chosen with them from previews. A reported fault's exact inputs are an acceptance test. For a replacement,
-mark each old behaviour keep, change or drop, with a check for every keep. A report is evidence to judge (`sisi judge`: good|bad|floor|out|drop). A worker failing on a
-limit, login or connection is judged `out` with the provider's message; give the same brief
-to the next at once, unasked and unreported.
+Keep a quick lead check local when it costs less than briefing a worker. Batch related tasks that share context.
+Avoid duplicate discovery. Count setup, repeated context, retries and integration for the lead and workers
+against weekly quota. Protect scarce plans. Stop once the checks pass and delivery is verified.
+
+Pick the least expensive capable worker with `sisi pick --node ID`. Use routine for exact work, ordinary for
+builds and fixes, hard for design and judgement. A cheap job redone is waste. For work worth splitting, send
+`sisi plan brief` to a hard worker. Plan independent nodes and join slow checks. A need is for a result, never to
+settle a shared file. Raise the class of work many nodes rely on and review it first. Reassess and record the
+plan as results arrive. A design node ends in a lead node that plans what follows. Give `sisi models offered` the
+host's full raw model list and its brief to a routine worker.
+
+The dearest tier is its own class, deep. It is never banned and never a default for hard, ordinary or routine.
+Choose it deliberately for the hardest jobs. Finishing or follow-up nodes are ordinary, never inherited as hard
+or deep. A review goes to another maker than the author (`--review-of WORKER`). Start workers with the host's
+delegation tool, never a worker's command line. Brief them on the outcome, known facts, what is ruled out, files
+allowed and checks. At the time limit (`--limit MINUTES`), stop and report what passed, failed or was not run.
+Extend once with `sisi judge WORKER extend MINUTES "<reason>"`. Every brief names a check and a reach, an
+ambitious measurable target. Passing without measuring the attempt earns `sisi judge WORKER floor WHY`. Never
+delay a merge or extend a time limit for the reach. Set the central mechanism within the person's standing rules
+and say how failure or gaming affects each measure.
+
+For visible work, agree on the look from previews and brief type, colours, spacing and layout per width. A
+fault's exact inputs are an acceptance test. Mark each replaced behaviour keep, change or drop and check every
+keep. Judge evidence with `sisi judge` (good|bad|floor|out|drop). On a provider limit, login or connection
+failure, judge `out` with the message. Give the same brief to the next at once, unasked and unreported.
 
 ## 6. Report plainly
 

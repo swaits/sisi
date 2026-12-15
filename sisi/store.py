@@ -62,15 +62,17 @@ def read(path, default=""):
 
 def records(name, limit=2000000):
     """The JSON objects in a data file, one per line; a damaged or non-object line is skipped."""
-    p, out = data(name), []
+    p, out = name if os.path.isabs(name) else data(name), []
     try:
-        with open(p, "rb", opener=lambda q, f: os.open(q, f | os.O_NOFOLLOW)) as f:
-            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+        with open(p, "rb", opener=lambda q, f: os.open(q, f | os.O_NOFOLLOW | os.O_NONBLOCK)) as f:
+            info = os.fstat(f.fileno())
+            if not stat.S_ISREG(info.st_mode):
                 return out
-            raw = f.read(limit + 1)
-            if len(raw) > limit:
-                f.seek(-limit, 2)
-                raw = f.read(limit).split(b"\n", 1)[-1]
+            if info.st_size > limit:
+                f.seek(info.st_size - limit - 1)
+                raw = f.read(limit + 1).partition(b"\n")[2]
+            else:
+                raw = f.read(limit)
     except OSError:
         return out
     for line in raw.decode("utf-8", "replace").splitlines():

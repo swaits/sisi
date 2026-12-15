@@ -35,25 +35,20 @@ Answer with exactly one markdown table and nothing else:
 - check: how its result is proven, a check that can fail.
 - reach: a target far past the check, a number or a totality, that should feel a little delusional, e.g. "make this 100x faster", "delete half the codebase without breaking anything", "turn every bug we've ever fixed into a property test", "find all implicit invariants, formally prove them or find counterexamples"; the check alone decides done. - when there is no far target.
 - why: a few words on the class choice, e.g. "exact spec, test decides" or "design judgement, redo costly".
-Plan for up to 128 workers at once when that shortens the job without sacrificing quality. Within host limits,
-prefer many small nodes, each specified so exactly that a near-free model does it well
-and fast, to a few complex ones. A small node's check is the quick test of its own change; slow checks (the full
-suite) wait for a join node downstream that merges its needs, runs them once and fixes what broke. The smallest
-releasable piece comes first; a review is a node that needs the node it reviews; one final join needs everything.
-Class by total cost: the lead's cost to write a fully specified brief, plus the worker's cost, plus the expected
-redo. A cheap model's bad job that must be redone is waste; so is a top model on a mechanical job; so is the lead
-spending its own quota on meta work. The lead is almost always the most expensive model, so reading, searching and
-measuring that feed a brief (gather the facts for node X, list call sites, measure) are routine nodes whenever their
-output can be checked; the lead keeps only the judgement. Near-free routine models take any task that can be
-specified exactly (exact files, exact change, a test that decides), and keep being tried on such tasks so their
-record grows; judgement-heavy or design work goes to hard; deep (the dearest tier) is picked on purpose only for the
-hardest jobs that need the most deep thought and highest intelligence (novel design, hard root causes, the central
-mechanism) — never banned and never a default for hard, ordinary or routine. Finishing or follow-up nodes (compile,
-fix, test an existing design) are ordinary, never inherited as hard or deep.
-Class by what builds on a node too: this is the strategy of the graph. A node whose result most later nodes use, or
-whose output decides what they do, is worth a class up and a review node before the rest starts: a mistake there is
-redone in every node after it. A leaf nothing builds on goes to the cheapest worker that can pass its check. Aim for
-a plan a large team of near-free workers carries, with a few ordinary, the occasional hard and a rare deep node.
+Plan for up to 128 workers at once when that shortens the job without sacrificing quality. Split only work that
+pays for its setup. Keep quick checks local. Batch tasks that share context and reuse findings to avoid duplicate discovery.
+When independent work saves time after coordination, prefer many small nodes with exact checks. Count the lead,
+workers, repeated context, integration and retries against weekly quota. Protect scarce plans. Stop once the checks pass
+and the result is delivered.
+A small node's check is the quick test of its own change. Save slow checks for a join that
+merges its needs, runs them once and fixes what broke. Ship the smallest releasable piece first. A review needs the node it reviews. One final join
+needs everything.
+Class by total cost including expected redo. Use the cheapest capable worker. Give searches and measurements
+routine nodes whenever their outputs are checkable and big enough to warrant a worker. The lead owns intent,
+design choices and judgement. Hard tasks include design and hard root causes. The lead picks deep (the dearest tier)
+deliberately for the hardest jobs. It is never banned and never a default for hard, ordinary or routine.
+Finishing or follow-up nodes (compile, fix, test an existing design) are ordinary, never inherited as hard or deep.
+Class up work many nodes build on and review it before they start. A mistake there costs every downstream node.
 The graph is alive: where the work behind a design or fact-finding node cannot be planned until it returns, end that
 branch in a lead node `plan-<it>` that needs it; when it returns, the lead has the graph behind it filled in and
 records the plan again. Do not guess those nodes now.

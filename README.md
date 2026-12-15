@@ -7,13 +7,23 @@ the objective, names the gap and its cause, and states the instruction that woul
 instruction becomes a rule at once, and the next session reads it. Now and then a cheap worker audits and
 organizes the rules.
 
-**Delegation.** The lead agent is told to delegate everything, and is reminded when it does the work itself.
-It routes by a models table: which workers you have, what each is good at, what it costs. A research worker
-rebuilds that table when it gets old, and every judged delegation feeds the next research. The lead does not
-choose the worker: `sisi pick CLASS` spins a wheel over the workers of that class (a capability tier: each model is
-in exactly one class, so the wheel never mixes tiers; weighted by table order and by the cube of the speed ratio),
-and a delegation to a worker the wheel did not give gets a note. Recent `bad` verdicts over a worker's last 10
-good/bad jobs also scale its weight down (never to zero), while workers with no bad runs keep their full weight. One pick, one delegation. A worker that failed for a
+**Delegation.** The lead keeps quick checks local when a handoff would cost more. It groups work that shares
+context and runs independent jobs in parallel when the time saved justifies setup, repeated context and review.
+`sisi pick CLASS` chooses among eligible workers of the requested capability. It considers quota first, then
+prefers workers with known costs. The remaining choices are weighted by table order, speed cubed, recent
+verdicts and estimated plan use. Every judged delegation informs the next update to the models table.
+
+**Weekly quota.** `sisi models` and `sisi pick` show how much of the Codex week has been used and how much
+time has elapsed. If use is more than five percentage points ahead of time, or the allowance is exhausted,
+`sisi pick` prefers a different provider in the same class. If none qualifies, it flags the fallback so the
+lead can keep the job small. Exclusions, independent review and provider limits still apply.
+
+The meter uses the latest weekly reading it finds from the past hour in the tails of up to four recent local
+Codex session logs. It makes no network requests and saves no transcript data. Without a fresh reading, the
+picker still uses known costs and the existing estimates from delegation counts. Those estimates cannot tell
+you the exact quota consumed by a job.
+
+**Limits.** Each pick covers one delegation. A worker that failed for a
 limit is judged `out` with the provider's message: it is off the wheel until the reset the message states (`resets at
 2026-12-07T00:00:00Z`, `Resets in 108h11m37s`, `try again in 45 minutes`, `resets Dec 2, 2pm (America/Denver)`), else for
 6 hours, then the wheel tries again (at most 4 times a day), and the pick that hands it out says it is a retry. When the
