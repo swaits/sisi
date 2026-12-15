@@ -48,7 +48,7 @@ routine nodes whenever their outputs are checkable and big enough to warrant a w
 design choices and judgement. Hard tasks include design and hard root causes. The lead picks deep (the dearest tier)
 deliberately for the hardest jobs. It is never banned and never a default for hard, ordinary or routine.
 Finishing or follow-up nodes (compile, fix, test an existing design) are ordinary, never inherited as hard or deep.
-Class up work many nodes build on and review it before they start. A mistake there costs every downstream node.
+Consider what builds on a node. If many nodes depend on it, raise its class and review it before they start.
 The graph is alive: where the work behind a design or fact-finding node cannot be planned until it returns, end that
 branch in a lead node `plan-<it>` that needs it; when it returns, the lead has the graph behind it filled in and
 records the plan again. Do not guess those nodes now.
