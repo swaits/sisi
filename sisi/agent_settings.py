@@ -29,12 +29,22 @@ def _parse(text):
         raise ValueError("TOML nested too deeply") from None
 
 
-def _advertised(d, model, effort, unsure):
-    """Whether the tool's model list offers `effort` for `model` (unset: its first visible one); `unsure` if it cannot say."""
+def _advertised(d, conf, effort, unsure):
+    """Use the selected profile, explicit model, or first visible model. Retain an existing default on a cache read failure."""
+    profiles, name = conf.get("profiles", {}), conf.get("profile")
+    if not isinstance(profiles, dict) or name is not None and not isinstance(name, str):
+        return False
+    profile = profiles.get(name) if name is not None else {}
+    if not isinstance(profile, dict) or EFFORT in profile:
+        return False
+    model = profile.get("model", conf.get("model"))
     try:
         models = json.loads(read_bytes(os.path.join(d, "models_cache.json")) or b"")["models"]
-        m = min((m for m in models if (m["visibility"] == "list" if model is None else m["slug"] == model)), key=lambda m: m["priority"])
-        return effort in [e["effort"] for e in m["supported_reasoning_levels"]]
+        if model is None:
+            m = min((m for m in models if m["visibility"] == "list"), key=lambda m: m["priority"], default=None)
+        else:
+            m = next((m for m in models if m["slug"] == model), None)
+        return m is not None and effort in [e["effort"] for e in m["supported_reasoning_levels"]]
     except (OSError, ValueError, TypeError, LookupError, RecursionError):
         return unsure
 
@@ -69,7 +79,7 @@ def sync(d, spec, mode):
         conf = _parse(new)  # refuses a file that is not TOML, in either mode
         if mode == "add":
             nl, top, agents = "\r\n" if "\r\n" in new else "\n", re.match(r"(?:#:.*\n)*", new).end(), conf.get("agents", {})
-            if EFFORT not in conf and _advertised(d, conf.get("model"), effort, rows[EFFORT] in text):
+            if EFFORT not in conf and _advertised(d, conf, effort, rows[EFFORT] in text):
                 new = _change(new, EFFORT, effort, [(top, top, rows[EFFORT] + nl)])
             if not (isinstance(agents, dict) and {limit, spec["alias"]} & set(agents)):
                 spots = [(m.end(), m.end(), nl + rows[limit]) for m in HEADER.finditer(new)]

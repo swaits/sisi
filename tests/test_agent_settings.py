@@ -102,6 +102,15 @@ class AgentSettings(unittest.TestCase):
         self.assertIn("model_reasoning_effort", self.sync())
         self.assertNotIn("model_reasoning_effort", self.conf())
 
+    def test_effort_follows_the_selected_profile_and_requires_a_listed_model(self):
+        for selection in (b'model = "unlisted"\n', b'profile = "work"\n[profiles.work]\nmodel = "plain"\n'):
+            with self.subTest(selection=selection):
+                self.put(b'model = "deep"\n')
+                self.sync()
+                self.put(self.raw().replace(b'model = "deep"\n', selection))
+                self.sync()
+                self.assertNotIn("model_reasoning_effort", self.conf())
+
     def test_a_bad_cache_sets_no_effort_and_drops_none(self):
         bad = [b"", b"{", b"[]", b'{"models": 3}', b'{"models": [1, {"slug": []}]}', b"[" * 100000, b"\xff",
                json.dumps({"models": [dict(model("deep", 1), supported_reasoning_levels=7)]}).encode()]

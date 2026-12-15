@@ -2,6 +2,7 @@
 a person's own value stays, a second install changes nothing, and uninstall takes out only a setting sisi put in
 that still holds sisi's value. Temporary home and store; Core.setUp proves ~/.claude/CLAUDE.md unchanged."""
 import json, os, shutil, unittest
+from unittest import mock
 try:  # the module, not its class: its tests must not run twice
     from tests import test_core
 except ImportError:
@@ -71,6 +72,36 @@ class AgentEnv(unittest.TestCase):
         self.assertEqual(self.read(path), before)
         os.chmod(path, 0o600)
         self.assertNotIn("env", json.loads(self.run_sisi("uninstall")))
+
+    def test_unwritable_state_leaves_settings_intact_in_both_directions(self):
+        from sisi import install, store
+        path = self.settings({"model": "x"})
+        state, write = self.env["SISI_STATE"], store.write
+        def readonly(p, text):
+            if os.path.dirname(p) == state:
+                raise PermissionError("unwritable state")
+            write(p, text)
+        with mock.patch.object(store, "DATA", self.data), mock.patch.object(store, "STATE", state):
+            for wanted in ([("Start", {"hooks": []})], []):
+                if not wanted:
+                    self.run_sisi("install")
+                before = self.read(path)
+                with mock.patch.object(store, "write", readonly):
+                    self.assertRaises(OSError, install._sync, path, wanted, {KEY: "128"})
+                self.assertEqual(self.read(path), before)
+
+    def test_a_concurrent_settings_change_survives(self):
+        from sisi import install, store
+        path = self.settings({"env": {"EDITOR": "a"}})
+        load = install._load
+        edited = '{"env": {"EDITOR": "b"}}'
+        def concurrent(p):
+            initial = load(p)
+            self.write(p, edited)
+            return initial
+        with mock.patch.object(store, "DATA", self.data), mock.patch.object(store, "STATE", self.env["SISI_STATE"]), mock.patch.object(install, "_load", concurrent):
+            self.assertRaises((ValueError, OSError), install._sync, path, [("Start", {})], {KEY: "128"})
+        self.assertEqual(self.read(path), edited)
 
     def test_an_env_that_is_not_an_object_is_left_alone_and_the_hooks_are_still_wired(self):
         for bad in ([], None, "x"):

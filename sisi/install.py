@@ -30,7 +30,10 @@ def _dir(h):
 
 def _read(path):
     """The file's text, "" when there is none. A file that cannot be read as text raises, so it is never overwritten."""
-    return open(path, encoding="utf-8").read() if os.path.lexists(path) else ""
+    if not os.path.lexists(path):
+        return ""
+    with open(path, encoding="utf-8") as f:
+        return f.read()
 
 
 def _save(path, text):
@@ -95,14 +98,21 @@ def _sync(path, wanted, env=None):
             if not isinstance(owned, dict) or not isinstance(prev := owned.get(real, {}), dict) or not isinstance(prev.get("set", {}), dict):
                 raise ValueError("invalid agent settings record")
             rec = _env(out, env, prev, bool(wanted))
-        result = _edit(path, wanted, raw, doc, hooks, out)
-        if env and rec != prev:
-            if rec:
-                owned[real] = rec
-            else:
-                owned.pop(real, None)
-            store.write(own, json.dumps(owned))
-        return result
+        if not env or rec == prev:
+            return _edit(path, wanted, raw, doc, hooks, out)
+        if rec:
+            owned[real] = rec
+        else:
+            owned.pop(real, None)
+        pending = own + ".pending"
+        store.write(pending, json.dumps(owned))  # establish that we can save the undo record first
+        try:
+            result = _edit(path, wanted, raw, doc, hooks, out)
+            os.replace(pending, own)
+            return result
+        finally:
+            if os.path.exists(pending):
+                os.remove(pending)
 
 
 def _edit(path, wanted, raw, doc, hooks, out):
@@ -124,6 +134,8 @@ def _edit(path, wanted, raw, doc, hooks, out):
         out["hooks"] = new
     if out == doc:
         return "unchanged"
+    if _read(path) != raw:
+        raise ValueError("the settings changed during install")
     if raw and wanted and not os.path.exists(os.path.realpath(path) + ".before-sisi"):
         store.write(os.path.realpath(path) + ".before-sisi", raw)
     if not wanted and out in ({}, {"hooks": {}}):
