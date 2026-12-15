@@ -1,5 +1,5 @@
 """Plan dispatch: as many ready worker nodes as free slots up to 128 running in all, the rest queued, nothing starved."""
-import json, os, sys, unittest
+import json, os, shutil, sys, unittest
 try:  # the modules, not their classes: their tests must not run twice
     from tests import test_core, test_plan
 except ImportError:
@@ -87,7 +87,8 @@ class Parallel(unittest.TestCase):
         gate = self.hook("gate")[1]                                                  # a slot freed: refill it
         self.assertIn("nodes w000 are ready and not started", gate)                 # the freed node is ready again, w128 still queued
         self.assertIn("1 queued. Start w128", gate)
-        self.assertIn("sisi pick --node w000", gate)                                 # a direct pick is never refused for the cap
+        exe = "sisi" if shutil.which("sisi") else os.path.join(self.env["SISI_LIB"], "current", "bin", "sisi")
+        self.assertIn("`%s pick --node w000`" % exe, gate)
 
     def test_the_planning_brief_states_the_128_and_why(self):
         self.table(test_plan.TABLE)
